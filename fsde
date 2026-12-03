@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s nullglob
+
+usage() {
+    printf 'Использование: fsde {install|uninstall} <bb|codex> [<bb|codex> ...]\n' >&2
+}
+
+skills_dir() {
+    case "$1" in
+        bb) printf '%s\n' "$HOME/.bb/skills" ;;
+        codex) printf '%s\n' "$HOME/.agents/skills" ;;
+        *) return 1 ;;
+    esac
+}
+
+remove_skills() {
+    local destination="$1" source="${2:-}" skill
+    for skill in "$destination"/fsde-*; do
+        if [[ -L "$skill" ]]; then
+            printf 'Предупреждение: пропускаю симлинк %s\n' "$skill" >&2
+        elif [[ -z "$source" || ( -d "$skill" && ! -d "$source/${skill##*/}" ) ]]; then
+            rm -rf -- "$skill"
+        fi
+    done
+}
+
+install_skills() {
+    local destination="$1" source="$2" skill installed
+    mkdir -p -- "$destination"
+    remove_skills "$destination" "$source"
+
+    for skill in "$source"/fsde-*; do
+        [[ -d "$skill" ]] || continue
+        installed="$destination/${skill##*/}"
+        [[ ! -L "$installed" ]] || continue
+        if [[ -d "$installed" ]]; then
+            rm -rf -- "$installed"
+        fi
+        cp -R -- "$skill" "$installed"
+    done
+}
+
+main() {
+    if [[ $# -lt 2 || ( "$1" != install && "$1" != uninstall ) ]]; then
+        usage
+        return 2
+    fi
+
+    local action="$1" target destination config
+    shift
+    for target in "$@"; do
+        if ! skills_dir "$target" >/dev/null; then
+            usage
+            return 2
+        fi
+    done
+    : "${HOME:?Укажите HOME}"
+    config="$HOME/.config/fsde/dev-workflow.yaml"
+
+    if [[ "$action" == uninstall ]]; then
+        for target in "$@"; do
+            destination=$(skills_dir "$target")
+            remove_skills "$destination"
+        done
+        printf 'Путь к конфигу: %s\n' "$config"
+        return
+    fi
+
+    local archive_url="${FSDE_ARCHIVE_URL:-https://github.com/LebedAlIv2601/fsde/archive/refs/heads/main.tar.gz}"
+    temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/fsde.XXXXXXXX")
+    trap 'rm -rf -- "$temp_dir"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    curl -fsSL -o "$temp_dir/archive.tar.gz" -- "$archive_url"
+    tar -xzf "$temp_dir/archive.tar.gz" -C "$temp_dir" --strip-components 1
+
+    local source="$temp_dir/skills" config_template
+    config_template="$source/fsde-dev-workflow/assets/dev-workflow.yaml"
+    if [[ ! -f "$config_template" ]]; then
+        printf 'В архиве отсутствует шаблон dev-workflow.yaml\n' >&2
+        return 1
+    fi
+
+    for target in "$@"; do
+        destination=$(skills_dir "$target")
+        install_skills "$destination" "$source"
+    done
+    if [[ ! -e "$config" && ! -L "$config" ]]; then
+        mkdir -p -- "${config%/*}"
+        (set -o noclobber; cat "$config_template" > "$config")
+    fi
+}
+
+main "$@"
