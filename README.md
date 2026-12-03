@@ -29,15 +29,15 @@ curl -fsSL https://raw.githubusercontent.com/LebedAlIv2601/fsde/main/fsde | bash
 
 | Скилл | Назначение |
 |---|---|
-| [fsde-dev-workflow](skills/fsde-dev-workflow/SKILL.md) | Оркестрация изменения: этапы, роли, переходы, git, выбор моделей. |
-| [fsde-create-intent](skills/fsde-create-intent/SKILL.md) | Формулировка желаемого результата в `changes/<изменение>/intent.md`. |
+| [fsde-dev-workflow](skills/fsde-dev-workflow/SKILL.md) | Старт нового проекта и цикл изменения до приёмки и архивации. |
+| [fsde-create-intent](skills/fsde-create-intent/SKILL.md) | Цель продукта в `README.md` или цель изменения в `changes/<изменение>/intent.md`. |
 | [fsde-define-business-requirements](skills/fsde-define-business-requirements/SKILL.md) | Предметные правила и сценарии Given/When/Then в `changes/<изменение>/business-requirements.md`. |
-| [fsde-design-architecture](skills/fsde-design-architecture/SKILL.md) | Границы ответственности, интерфейсы и потоки в одном `architecture.md`. |
+| [fsde-design-architecture](skills/fsde-design-architecture/SKILL.md) | Основы проекта в `docs/architecture.md` и решения изменения в `changes/<изменение>/architecture.md`. |
 | [fsde-write-checks](skills/fsde-write-checks/SKILL.md) | Написание и изменение тестов и других проверок. |
 | [fsde-review-implementation](skills/fsde-review-implementation/SKILL.md) | Независимое ревью реализации и проверок. |
-| [fsde-archive-change](skills/fsde-archive-change/SKILL.md) | Сохранение результатов принятого изменения. |
+| [fsde-archive-change](skills/fsde-archive-change/SKILL.md) | Перенос принятых решений в постоянные документы проекта и сохранение проверок. |
 | [fsde-run-spike](skills/fsde-run-spike/SKILL.md) | Эксперимент для проверки гипотезы или сравнения вариантов. |
-| [fsde-project-bootstrap](skills/fsde-project-bootstrap/SKILL.md) | Каркас нового проекта: стек, Hello World, проверки, репозиторий. |
+| [fsde-project-bootstrap](skills/fsde-project-bootstrap/SKILL.md) | Запускаемый каркас, проверки и репозиторий с учётом принятой архитектуры. |
 
 ## Примеры запросов
 
