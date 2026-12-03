@@ -1,0 +1,29 @@
+# Настройки fsde-dev-workflow.
+# Глобально: ~/.config/fsde/dev-workflow.yaml. Для проекта: <repo>/.fsde/dev-workflow.yaml.
+# Неуказанные ключи наследуются с предыдущего уровня; без настроек используется текущая модель среды.
+# Формат пары: <model>/<reasoning>. В каждом списке варианты идут в порядке приоритета.
+
+# models:
+#   cross_provider_review: true
+#   implement:
+#     standard:
+#       - <fast-coding-model>/medium
+#     complex:
+#       - <strong-coding-model>/high
+#   checks:
+#     standard:
+#       - <fast-coding-model>/medium
+#     complex:
+#       - <strong-coding-model>/high
+#   review:
+#     standard:
+#       - <strong-review-model>/high
+#   spike:
+#     standard:
+#       - <fast-coding-model>/medium
+#     complex:
+#       - <strong-coding-model>/high
+
+# Дополнительные или переопределяющие правила поверх дефолтов скилла.
+# rules:
+#   - PR открывать как draft; merge делает только человек.

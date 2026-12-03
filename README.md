@@ -1,0 +1,29 @@
+# FSDE — Flexible Software Development Engine
+
+Набор agent skills для разработки с coding-агентами: от уточнения цели до реализации, независимых проверок, ревью и приёмки. Глубину проработки выбирают под задачу: ясную правку можно сразу реализовать, неясную — сначала уточнить интентом, требованиями или архитектурой.
+
+## Скиллы
+
+| Скилл | Назначение |
+|---|---|
+| [fsde-dev-workflow](skills/fsde-dev-workflow/SKILL.md) | Оркестрация изменения: этапы, роли, переходы, git, выбор моделей. |
+| [fsde-create-intent](skills/fsde-create-intent/SKILL.md) | Формулировка желаемого результата в `changes/<изменение>/intent.md`. |
+| [fsde-define-business-requirements](skills/fsde-define-business-requirements/SKILL.md) | Предметные правила и сценарии Given/When/Then в `changes/<изменение>/business-requirements.md`. |
+| [fsde-design-architecture](skills/fsde-design-architecture/SKILL.md) | Границы ответственности, интерфейсы и потоки в одном `architecture.md`. |
+| [fsde-write-checks](skills/fsde-write-checks/SKILL.md) | Написание и изменение тестов и других проверок. |
+| [fsde-review-implementation](skills/fsde-review-implementation/SKILL.md) | Независимое ревью реализации и проверок. |
+| [fsde-archive-change](skills/fsde-archive-change/SKILL.md) | Сохранение результатов принятого изменения. |
+| [fsde-run-spike](skills/fsde-run-spike/SKILL.md) | Эксперимент для проверки гипотезы или сравнения вариантов. |
+| [fsde-project-bootstrap](skills/fsde-project-bootstrap/SKILL.md) | Каркас нового проекта: стек, Hello World, проверки, репозиторий. |
+
+## Примеры запросов
+
+> Используй fsde-create-intent. Хотим, чтобы продавец мог замечать дни, когда заказов становится больше, а выручка падает. Помоги сформулировать интент.
+
+> Используй fsde-define-business-requirements. Составь бизнес-требования для заявок на возврат и уточни, в каких случаях покупатель ещё может подать заявку.
+
+> Используй fsde-design-architecture. Спроектируй импорт заказов из вебхуков. Поставщик повторяет доставку, если ответ потерялся. Как избежать дублей?
+
+## Настройки
+
+`fsde-dev-workflow` читает настройки моделей и дополнительные правила из `~/.config/fsde/dev-workflow.yaml` (глобально) и `<repo>/.fsde/dev-workflow.yaml` (для проекта). Формат и приоритет — в [шаблоне](skills/fsde-dev-workflow/assets/dev-workflow.yaml) и [скилле](skills/fsde-dev-workflow/SKILL.md).
