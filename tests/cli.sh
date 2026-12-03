@@ -47,6 +47,12 @@ run_fsde() {
     OUT=$(<"$T/out"); ERR=$(<"$T/err")
 }
 
+# run_ok — run_fsde с проверкой кода выхода 0
+run_ok() {
+    run_fsde "$@"
+    check "код 0 ($*)" eq "$RC" 0
+}
+
 snapshot() { # переносимо (Linux/macOS): пути + цели симлинков
     (cd "$HOME_DIR" && { find . -mindepth 1 | sort; find . -type l -exec readlink {} \; | sort; })
 }
@@ -90,31 +96,28 @@ assert_all_skills() { # assert_all_skills <каталог>
 
 test_install_bb_ставит_все_скиллы_в_bb_skills() {
     new_env
-    run_fsde install bb
-    check "код 0" eq "$RC" 0
+    run_ok install bb
     assert_all_skills "$HOME_DIR/.bb/skills"
     check "codex не тронут" no_path "$HOME_DIR/.agents"
 }
 
 test_install_codex_ставит_все_скиллы_в_agents_skills() {
     new_env
-    run_fsde install codex
-    check "код 0" eq "$RC" 0
+    run_ok install codex
     assert_all_skills "$HOME_DIR/.agents/skills"
     check "bb не тронут" no_path "$HOME_DIR/.bb"
 }
 
 test_install_две_цели_за_один_вызов() {
     new_env
-    run_fsde install bb codex
-    check "код 0" eq "$RC" 0
+    run_ok install bb codex
     assert_all_skills "$HOME_DIR/.bb/skills"
     assert_all_skills "$HOME_DIR/.agents/skills"
 }
 
 test_установленный_скилл_совпадает_с_архивом() {
     new_env
-    run_fsde install bb
+    run_ok install bb
     check "содержимое идентично" diff -r "$ROOT/skills/fsde-dev-workflow" "$HOME_DIR/.bb/skills/fsde-dev-workflow" >/dev/null
 }
 
@@ -122,13 +125,12 @@ test_установленный_скилл_совпадает_с_архивом(
 
 test_повторный_install_заменяет_папку_скилла_целиком() {
     new_env
-    run_fsde install bb
+    run_ok install bb
     local sk="$HOME_DIR/.bb/skills/fsde-write-checks"
     echo stale > "$sk/stale.txt"
     mkdir -p "$sk/old-dir"; echo x > "$sk/old-dir/f"
     echo "локальная правка" >> "$sk/SKILL.md"
-    run_fsde install bb
-    check "код 0" eq "$RC" 0
+    run_ok install bb
     check "лишний файл исчез" no_path "$sk/stale.txt"
     check "лишняя папка исчезла" no_path "$sk/old-dir"
     check "SKILL.md восстановлен" same_file "$ROOT/skills/fsde-write-checks/SKILL.md" "$sk/SKILL.md"
@@ -137,10 +139,10 @@ test_повторный_install_заменяет_папку_скилла_цел�
 test_файл_удалённый_из_архива_исчезает_после_обновления() {
     new_env
     mod_archive 'echo extra > skills/fsde-run-spike/extra.md'
-    run_fsde install bb
+    run_ok install bb
     check "extra.md появился" test -f "$HOME_DIR/.bb/skills/fsde-run-spike/extra.md"
     mod_archive 'true'
-    run_fsde install bb
+    run_ok install bb
     check "extra.md исчез после обновления" no_path "$HOME_DIR/.bb/skills/fsde-run-spike/extra.md"
 }
 
@@ -149,8 +151,7 @@ test_fsde_папки_которых_нет_в_архиве_удаляются() 
     mkdir -p "$HOME_DIR/.bb/skills/fsde-obsolete" "$HOME_DIR/.agents/skills/fsde-obsolete"
     echo x > "$HOME_DIR/.bb/skills/fsde-obsolete/SKILL.md"
     echo x > "$HOME_DIR/.agents/skills/fsde-obsolete/SKILL.md"
-    run_fsde install bb codex
-    check "код 0" eq "$RC" 0
+    run_ok install bb codex
     check "bb: устаревший удалён" no_path "$HOME_DIR/.bb/skills/fsde-obsolete"
     check "codex: устаревший удалён" no_path "$HOME_DIR/.agents/skills/fsde-obsolete"
 }
@@ -160,8 +161,8 @@ test_чужие_скиллы_не_трогаются_при_install() {
     mkdir -p "$HOME_DIR/.bb/skills/my-skill" "$HOME_DIR/.bb/skills/xfsde-like"
     echo mine > "$HOME_DIR/.bb/skills/my-skill/SKILL.md"
     echo mine > "$HOME_DIR/.bb/skills/xfsde-like/SKILL.md"
-    run_fsde install bb
-    run_fsde install bb
+    run_ok install bb
+    run_ok install bb
     check "my-skill цел" file_has "$HOME_DIR/.bb/skills/my-skill/SKILL.md" mine
     check "xfsde-like цел" file_has "$HOME_DIR/.bb/skills/xfsde-like/SKILL.md" mine
 }
@@ -173,7 +174,7 @@ test_симлинк_на_месте_скилла_из_архива_не_трог
     mkdir -p "$T/dev/fsde-write-checks" "$HOME_DIR/.bb/skills"
     echo dev > "$T/dev/fsde-write-checks/mine.txt"
     ln -s "$T/dev/fsde-write-checks" "$HOME_DIR/.bb/skills/fsde-write-checks"
-    run_fsde install bb
+    run_ok install bb
     check "симлинк остался" is_link "$HOME_DIR/.bb/skills/fsde-write-checks"
     check "цель симлинка не изменена" test -f "$T/dev/fsde-write-checks/mine.txt"
     check "цель симлинка не получила файлов архива" no_path "$T/dev/fsde-write-checks/SKILL.md"
@@ -185,7 +186,7 @@ test_симлинк_на_месте_fsde_которого_нет_в_архиве
     new_env
     mkdir -p "$T/dev/x" "$HOME_DIR/.bb/skills"
     ln -s "$T/dev/x" "$HOME_DIR/.bb/skills/fsde-private"
-    run_fsde install bb
+    run_ok install bb
     check "симлинк остался" is_link "$HOME_DIR/.bb/skills/fsde-private"
     check "цель цела" is_dir "$T/dev/x"
     check "предупреждение выведено" has_text "$ERR$OUT" "fsde-private"
@@ -195,8 +196,7 @@ test_битый_симлинк_не_трогается_при_install() {
     new_env
     mkdir -p "$HOME_DIR/.bb/skills"
     ln -s "$T/нет-такого" "$HOME_DIR/.bb/skills/fsde-run-spike"
-    run_fsde install bb
-    check "код 0" eq "$RC" 0
+    run_ok install bb
     check "симлинк остался" is_link "$HOME_DIR/.bb/skills/fsde-run-spike"
 }
 
@@ -205,8 +205,7 @@ test_симлинк_не_трогается_при_uninstall() {
     mkdir -p "$T/dev/s" "$HOME_DIR/.bb/skills"
     echo keep > "$T/dev/s/f"
     ln -s "$T/dev/s" "$HOME_DIR/.bb/skills/fsde-write-checks"
-    run_fsde uninstall bb
-    check "код 0" eq "$RC" 0
+    run_ok uninstall bb
     check "симлинк остался" is_link "$HOME_DIR/.bb/skills/fsde-write-checks"
     check "цель цела" file_has "$T/dev/s/f" keep
     check "предупреждение выведено" has_text "$ERR$OUT" "fsde-write-checks"
@@ -216,13 +215,13 @@ test_симлинк_не_трогается_при_uninstall() {
 
 test_install_создаёт_конфиг_из_шаблона() {
     new_env
-    run_fsde install bb
+    run_ok install bb
     check "конфиг совпадает с шаблоном" same_file "$CONFIG_TEMPLATE" "$HOME_DIR/.config/fsde/dev-workflow.yaml"
 }
 
 test_install_создаёт_конфиг_для_цели_codex() {
     new_env
-    run_fsde install codex
+    run_ok install codex
     check "конфиг совпадает с шаблоном" same_file "$CONFIG_TEMPLATE" "$HOME_DIR/.config/fsde/dev-workflow.yaml"
 }
 
@@ -230,8 +229,8 @@ test_существующий_конфиг_не_меняется() {
     new_env
     mkdir -p "$HOME_DIR/.config/fsde"
     echo "мои: настройки" > "$HOME_DIR/.config/fsde/dev-workflow.yaml"
-    run_fsde install bb
-    run_fsde install bb codex
+    run_ok install bb
+    run_ok install bb codex
     check "конфиг сохранён" eq "$(<"$HOME_DIR/.config/fsde/dev-workflow.yaml")" "мои: настройки"
 }
 
@@ -239,7 +238,7 @@ test_пустой_существующий_конфиг_не_перезапис�
     new_env
     mkdir -p "$HOME_DIR/.config/fsde"
     : > "$HOME_DIR/.config/fsde/dev-workflow.yaml"
-    run_fsde install bb
+    run_ok install bb
     check "конфиг по-прежнему пуст" test ! -s "$HOME_DIR/.config/fsde/dev-workflow.yaml"
 }
 
@@ -247,12 +246,11 @@ test_пустой_существующий_конфиг_не_перезапис�
 
 test_uninstall_удаляет_fsde_скиллы_и_не_трогает_чужие() {
     new_env
-    run_fsde install bb codex
+    run_ok install bb codex
     mkdir -p "$HOME_DIR/.bb/skills/my-skill" "$HOME_DIR/.agents/skills/my-skill"
     echo mine > "$HOME_DIR/.bb/skills/my-skill/SKILL.md"
     echo mine > "$HOME_DIR/.agents/skills/my-skill/SKILL.md"
-    run_fsde uninstall bb codex
-    check "код 0" eq "$RC" 0
+    run_ok uninstall bb codex
     local s
     for s in $SKILLS; do
         check "bb: $s удалён" no_path "$HOME_DIR/.bb/skills/$s"
@@ -264,8 +262,8 @@ test_uninstall_удаляет_fsde_скиллы_и_не_трогает_чужи�
 
 test_uninstall_одной_цели_не_трогает_другую() {
     new_env
-    run_fsde install bb codex
-    run_fsde uninstall bb
+    run_ok install bb codex
+    run_ok uninstall bb
     check "bb пуст" no_path "$HOME_DIR/.bb/skills/fsde-run-spike"
     check "codex цел" is_dir "$HOME_DIR/.agents/skills/fsde-run-spike"
 }
@@ -273,15 +271,15 @@ test_uninstall_одной_цели_не_трогает_другую() {
 test_uninstall_удаляет_fsde_папки_которых_нет_в_архиве() {
     new_env
     mkdir -p "$HOME_DIR/.bb/skills/fsde-obsolete"
-    run_fsde uninstall bb
+    run_ok uninstall bb
     check "устаревший удалён" no_path "$HOME_DIR/.bb/skills/fsde-obsolete"
 }
 
 test_uninstall_сохраняет_конфиг_и_печатает_путь() {
     new_env
-    run_fsde install bb
+    run_ok install bb
     echo "мои" > "$HOME_DIR/.config/fsde/dev-workflow.yaml"
-    run_fsde uninstall bb
+    run_ok uninstall bb
     check "конфиг на месте" file_has "$HOME_DIR/.config/fsde/dev-workflow.yaml" "мои"
     check "путь к конфигу напечатан" has_text "$OUT$ERR" "$HOME_DIR/.config/fsde/dev-workflow.yaml"
 }
@@ -289,8 +287,7 @@ test_uninstall_сохраняет_конфиг_и_печатает_путь() {
 test_uninstall_не_требует_сети_и_не_создаёт_конфиг() {
     new_env
     ARCHIVE="$T/не-существует.tar.gz"
-    run_fsde uninstall bb
-    check "код 0" eq "$RC" 0
+    run_ok uninstall bb
     check "конфиг не создан" no_path "$HOME_DIR/.config"
     check "временная папка не оставлена" tmp_empty
 }
@@ -299,14 +296,14 @@ test_uninstall_не_требует_сети_и_не_создаёт_конфиг(
 
 assert_usage_without_changes() { # после run_fsde; сравнивает с состоянием до
     check "ненулевой код" ne "$RC" 0
-    check "usage выведен" has_text "$OUT$ERR" "fsde"
+    check "выведен текст usage" has_text "$ERR" "Использование: fsde {install|uninstall} <bb|codex>"
     check "ФС не изменилась" eq "$(snapshot)" "$BEFORE"
     check "временная папка не оставлена" tmp_empty
 }
 
 prepare_installed() {
     new_env
-    run_fsde install bb
+    run_ok install bb
     mkdir -p "$HOME_DIR/.bb/skills/fsde-obsolete"
     BEFORE=$(snapshot)
 }
@@ -357,8 +354,7 @@ test_команда_без_целей_usage_и_нет_изменений() {
 
 test_временная_папка_удаляется_после_успешного_install() {
     new_env
-    run_fsde install bb
-    check "код 0" eq "$RC" 0
+    run_ok install bb
     check "TMPDIR пуст" tmp_empty
 }
 
@@ -373,7 +369,7 @@ test_ошибка_загрузки_даёт_ненулевой_код_без_и�
 
 test_ошибка_загрузки_не_ломает_уже_установленное() {
     new_env
-    run_fsde install bb
+    run_ok install bb
     BEFORE=$(snapshot)
     ARCHIVE="$T/не-существует.tar.gz"
     run_fsde install bb
@@ -390,6 +386,102 @@ test_битый_архив_даёт_ненулевой_код_и_чистит_tm
     check "ненулевой код" ne "$RC" 0
     check "ФС не изменилась" eq "$(snapshot)" ""
     check "TMPDIR пуст" tmp_empty
+}
+
+# --- новое правило: любая запись fsde-* кроме симлинка — наша ----------------
+
+test_обычный_файл_на_месте_скилла_заменяется_каталогом_при_install() {
+    new_env
+    mkdir -p "$HOME_DIR/.bb/skills"
+    echo junk > "$HOME_DIR/.bb/skills/fsde-run-spike"
+    run_ok install bb
+    check "на месте файла каталог" is_dir "$HOME_DIR/.bb/skills/fsde-run-spike"
+    check "SKILL.md на месте" test -f "$HOME_DIR/.bb/skills/fsde-run-spike/SKILL.md"
+}
+
+test_устаревший_обычный_файл_fsde_удаляется_при_install() {
+    new_env
+    mkdir -p "$HOME_DIR/.bb/skills"
+    echo junk > "$HOME_DIR/.bb/skills/fsde-obsolete"
+    run_ok install bb
+    check "файл удалён" no_path "$HOME_DIR/.bb/skills/fsde-obsolete"
+}
+
+test_устаревший_обычный_файл_fsde_удаляется_при_uninstall() {
+    new_env
+    mkdir -p "$HOME_DIR/.bb/skills"
+    echo junk > "$HOME_DIR/.bb/skills/fsde-obsolete"
+    echo mine > "$HOME_DIR/.bb/skills/other-file"
+    run_ok uninstall bb
+    check "файл удалён" no_path "$HOME_DIR/.bb/skills/fsde-obsolete"
+    check "чужой файл цел" file_has "$HOME_DIR/.bb/skills/other-file" mine
+}
+
+# --- HOME --------------------------------------------------------------------
+
+assert_home_error() {
+    check "ненулевой код" ne "$RC" 0
+    check "понятная ошибка про HOME" has_text "$ERR" "Укажите HOME"
+    check "ФС не изменилась" eq "$(snapshot)" ""
+    check "TMPDIR пуст" tmp_empty
+}
+
+test_незаданный_HOME_при_install_даёт_ошибку_без_изменений() {
+    new_env
+    env -u HOME TMPDIR="$TMP_DIR" FSDE_ARCHIVE_URL="file://$ARCHIVE" bash "$FSDE" install bb >"$T/out" 2>"$T/err"
+    RC=$?; ERR=$(<"$T/err")
+    assert_home_error
+}
+
+test_незаданный_HOME_при_uninstall_даёт_ошибку_без_изменений() {
+    new_env
+    env -u HOME TMPDIR="$TMP_DIR" bash "$FSDE" uninstall codex >"$T/out" 2>"$T/err"
+    RC=$?; ERR=$(<"$T/err")
+    assert_home_error
+}
+
+# --- способы запуска и пути ---------------------------------------------------
+
+test_запуск_через_pipe() {
+    new_env
+    HOME="$HOME_DIR" TMPDIR="$TMP_DIR" FSDE_ARCHIVE_URL="file://$ARCHIVE" \
+        bash -s -- install bb < "$FSDE" >"$T/out" 2>"$T/err"
+    RC=$?
+    check "код 0" eq "$RC" 0
+    assert_all_skills "$HOME_DIR/.bb/skills"
+    check "конфиг создан" same_file "$CONFIG_TEMPLATE" "$HOME_DIR/.config/fsde/dev-workflow.yaml"
+    check "TMPDIR пуст" tmp_empty
+}
+
+test_запуск_через_pipe_uninstall() {
+    new_env
+    run_ok install bb
+    HOME="$HOME_DIR" TMPDIR="$TMP_DIR" bash -s -- uninstall bb < "$FSDE" >"$T/out" 2>"$T/err"
+    check "код 0" eq "$?" 0
+    check "скиллы удалены" no_path "$HOME_DIR/.bb/skills/fsde-run-spike"
+}
+
+test_прямой_запуск_исполняемого_файла() {
+    new_env
+    check "файл исполняемый" test -x "$FSDE"
+    check "shebang на bash" eq "$(head -n1 "$FSDE")" "#!/usr/bin/env bash"
+    HOME="$HOME_DIR" TMPDIR="$TMP_DIR" FSDE_ARCHIVE_URL="file://$ARCHIVE" \
+        "$FSDE" install codex >"$T/out" 2>"$T/err"
+    check "код 0" eq "$?" 0
+    assert_all_skills "$HOME_DIR/.agents/skills"
+}
+
+test_HOME_с_пробелами() {
+    new_env
+    HOME_DIR="$T/home with  spaces"
+    mkdir -p "$HOME_DIR"
+    run_ok install bb codex
+    assert_all_skills "$HOME_DIR/.bb/skills"
+    assert_all_skills "$HOME_DIR/.agents/skills"
+    check "конфиг создан" same_file "$CONFIG_TEMPLATE" "$HOME_DIR/.config/fsde/dev-workflow.yaml"
+    run_ok uninstall bb codex
+    check "скиллы удалены" no_path "$HOME_DIR/.bb/skills/fsde-run-spike"
+    check "путь к конфигу в выводе" has_text "$OUT" "$HOME_DIR/.config/fsde/dev-workflow.yaml"
 }
 
 # --- запуск ------------------------------------------------------------------
