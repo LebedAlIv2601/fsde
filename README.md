@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/LebedAlIv2601/fsde/main/fsde | bash
 
 | Скилл | Назначение |
 |---|---|
-| [fsde-dev-workflow](skills/fsde-dev-workflow/SKILL.md) | Старт нового проекта и цикл изменения до приёмки и архивации. |
+| [fsde-dev-workflow](skills/fsde-dev-workflow/SKILL.md) | Старт проекта и цикл изменения до архивации, в том числе в нескольких репозиториях с общим workspace. |
 | [fsde-create-intent](skills/fsde-create-intent/SKILL.md) | Цель продукта в `README.md` или цель изменения в `changes/<изменение>/intent.md`. |
 | [fsde-define-business-requirements](skills/fsde-define-business-requirements/SKILL.md) | Предметные правила и сценарии Given/When/Then в `changes/<изменение>/business-requirements.md`. |
 | [fsde-design-architecture](skills/fsde-design-architecture/SKILL.md) | Основы проекта в `docs/architecture.md` и решения изменения в `changes/<изменение>/architecture.md`. |
@@ -37,7 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/LebedAlIv2601/fsde/main/fsde | bash
 | [fsde-review-implementation](skills/fsde-review-implementation/SKILL.md) | Независимое ревью реализации и проверок. |
 | [fsde-archive-change](skills/fsde-archive-change/SKILL.md) | Перенос принятых решений в постоянные документы проекта и сохранение проверок. |
 | [fsde-run-spike](skills/fsde-run-spike/SKILL.md) | Эксперимент для проверки гипотезы или сравнения вариантов. |
-| [fsde-project-bootstrap](skills/fsde-project-bootstrap/SKILL.md) | Запускаемый каркас, проверки и репозиторий с учётом принятой архитектуры. |
+| [fsde-project-bootstrap](skills/fsde-project-bootstrap/SKILL.md) | Запускаемый каркас проекта с проверками или отдельный workspace-репозиторий продукта. |
 
 ## Примеры запросов
 
