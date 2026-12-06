@@ -45,10 +45,11 @@ function catalogRef(
     throw new Error("Неоднозначная или неизвестная привязка BB для " + ref.path);
   const project = candidates[0];
   const source = project?.sources.find(matches) ?? project?.sources.find((s) => s.isDefault);
+  const resolvedHostId = project ? source?.hostId : hostId;
   return {
     role,
     path: source?.path ?? ref.path,
-    hostId: project ? source?.hostId : hostId,
+    ...(resolvedHostId ? { hostId: resolvedHostId } : {}),
     ...(project && { projectId: project.id }),
     ...((ref.name || project?.name) && { name: ref.name || project?.name }),
   };
@@ -114,12 +115,13 @@ export async function listProjects(
       const target = workspace?.projectId ? workspace : repos.find((r) => r.projectId);
       const targetProject = projects.find((project) => project.id === target?.projectId);
       const hasDefaultSource = targetProject?.sources.some((s) => s.isDefault);
+      const resolvedHostId = target ? (hasDefaultSource ? target.hostId : undefined) : source.hostId;
       choices.push({
         id: slug,
         catalogProject: slug,
         name: data.name ?? slug,
         repos,
-        hostId: target ? (hasDefaultSource ? target.hostId : undefined) : source.hostId,
+        ...(resolvedHostId ? { hostId: resolvedHostId } : {}),
         ...(target?.projectId && { projectId: target.projectId }),
       });
     } catch (error) {
