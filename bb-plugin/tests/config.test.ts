@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createWorld, HOME, workflow, type World } from "./fake-world";
+import { createWorld, HOME, REMOTE_HOME, workflow, type World } from "./fake-world";
 
 const USER = "h1:" + HOME + "/.config/fsde/dev-workflow.yaml";
 const WORKSPACE = "h1:/repo/ws/.fsde/dev-workflow.yaml";
@@ -93,7 +93,8 @@ describe("Каскад YAML: default < user < workspace < project < override", (
     const config = await world.rpc("resolveConfig", { projectId: "p1", workspaceProjectId: "ws" });
 
     // Then
-    expect([...config.rules].sort()).toEqual(["project-rule", "user-rule", "ws-rule"]);
+    // From the most general layer to the closest one: later rules take precedence.
+    expect(config.rules).toEqual(["user-rule", "ws-rule", "project-rule"]);
     expect(config.sources.rules).toBe("project");
     const bySource = Object.fromEntries(
       config.layers.map((l: { source: string; rules: string[] }) => [l.source, l.rules]),
@@ -223,5 +224,114 @@ describe("Каскад YAML: default < user < workspace < project < override", (
     expect(result.config.models["review.standard"]).toEqual(["ov-review"]);
     expect(result.config.sources["review.standard"]).toBe("override");
     expect(result.config.sources["implement.standard"]).toBe("project");
+  });
+});
+
+describe("Каскад YAML: пустые значения", () => {
+  test("Пустые секции models: и rules: (null) дают присутствующий слой без значений", async () => {
+    // Given
+    const world = await createWorld();
+    world.files.set(USER, "models:\n  implement: { standard: [user-impl] }\nrules: [user-rule]\n");
+    world.files.set(PROJECT, "models:\nrules:\n");
+
+    // When
+    const config = await world.rpc("resolveConfig", { projectId: "p1" });
+
+    // Then
+    expect(config.layers.find((l: { source: string }) => l.source === "project")).toMatchObject({
+      present: true,
+      models: {},
+      rules: [],
+    });
+    expect(config.models).toEqual({ "implement.standard": ["user-impl"] });
+    expect(config.rules).toEqual(["user-rule"]);
+    expect(config.sources.rules).toBe("user");
+  });
+
+  test("Пустые роли и варианты (implement:, standard:) не затирают нижний слой", async () => {
+    // Given
+    const world = await createWorld();
+    world.files.set(
+      USER,
+      "models:\n  implement: { standard: [user-impl] }\n  checks: { complex: [user-cc] }\n",
+    );
+    world.files.set(PROJECT, "models:\n  implement:\n  checks:\n    complex:\n");
+
+    // When
+    const config = await world.rpc("resolveConfig", { projectId: "p1" });
+
+    // Then
+    expect(config.models).toEqual({ "implement.standard": ["user-impl"], "checks.complex": ["user-cc"] });
+    expect(config.sources["implement.standard"]).toBe("user");
+    expect(config.sources["checks.complex"]).toBe("user");
+  });
+
+  test("Пустые и пробельные строки в списках моделей и rules отбрасываются, значения обрезаются", async () => {
+    // Given
+    const world = await createWorld();
+    world.files.set(
+      PROJECT,
+      'models:\n  implement: { standard: ["", "  ", " m1 ", m2] }\nrules: ["", "   ", " r1 "]\n',
+    );
+
+    // When
+    const config = await world.rpc("resolveConfig", { projectId: "p1" });
+
+    // Then
+    expect(config.models["implement.standard"]).toEqual(["m1", "m2"]);
+    expect(config.rules).toEqual(["r1"]);
+  });
+});
+
+describe("Каскад YAML: проекты на разных машинах", () => {
+  const hostsOf = (world: World, method: string) =>
+    world.harness.inspection.sdk.callsTo(method).map(([args]) => (args as { hostId: string }).hostId);
+  const reads = (world: World) =>
+    world.harness.inspection.sdk
+      .callsTo("files.read")
+      .map(
+        ([args]) => (args as { hostId: string; path: string }).hostId + ":" + (args as { path: string }).path,
+      );
+
+  test("Workspace на другой машине читается с её hostId, user и project — с машины проекта", async () => {
+    // Given
+    const world = await createWorld();
+    world.files.set(USER, "rules: [user-h1]\n");
+    world.files.set("h2:/srv/remote/.fsde/dev-workflow.yaml", "rules: [ws-h2]\n");
+    // Same path on the wrong machine must not be used.
+    world.files.set("h1:/srv/remote/.fsde/dev-workflow.yaml", "rules: [wrong-host]\n");
+    world.files.set(PROJECT, "rules: [project-h1]\n");
+
+    // When
+    const config = await world.rpc("resolveConfig", { projectId: "p1", workspaceProjectId: "remote" });
+
+    // Then
+    expect(config.rules).toEqual(["user-h1", "ws-h2", "project-h1"]);
+    expect(hostsOf(world, "hosts.directory")).toEqual(["h1"]);
+    expect(reads(world)).toEqual([
+      "h1:" + HOME + "/.config/fsde/dev-workflow.yaml",
+      "h2:/srv/remote/.fsde/dev-workflow.yaml",
+      "h1:/repo/p1/.fsde/dev-workflow.yaml",
+    ]);
+  });
+
+  test("Проект на удалённой машине берёт user-слой из домашнего каталога этой машины", async () => {
+    // Given
+    const world = await createWorld();
+    world.files.set("h2:" + REMOTE_HOME + "/.config/fsde/dev-workflow.yaml", "rules: [user-h2]\n");
+    world.files.set(USER, "rules: [user-h1]\n");
+    world.files.set("h1:/repo/ws/.fsde/dev-workflow.yaml", "rules: [ws-h1]\n");
+
+    // When
+    const config = await world.rpc("resolveConfig", { projectId: "remote", workspaceProjectId: "ws" });
+
+    // Then
+    expect(config.rules).toEqual(["user-h2", "ws-h1"]);
+    expect(hostsOf(world, "hosts.directory")).toEqual(["h2"]);
+    expect(reads(world)).toEqual([
+      "h2:" + REMOTE_HOME + "/.config/fsde/dev-workflow.yaml",
+      "h1:/repo/ws/.fsde/dev-workflow.yaml",
+      "h2:/srv/remote/.fsde/dev-workflow.yaml",
+    ]);
   });
 });

@@ -7,6 +7,7 @@ import { initial, type Workflow } from "../workflow";
 
 export const PLUGIN_ID = "fsde-dev-workflow";
 export const HOME = "/home/user";
+export const REMOTE_HOME = "/home/remote";
 
 type Json = Record<string, unknown>;
 export type CommitFile = {
@@ -59,12 +60,21 @@ export async function createWorld() {
     ["p1", { hostId: "h1", path: "/repo/p1" }],
     ["p2", { hostId: "h1", path: "/repo/p2" }],
     ["ws", { hostId: "h1", path: "/repo/ws" }],
+    ["remote", { hostId: "h2", path: "/srv/remote" }],
   ]);
   const files = new Map<string, string>(); // `${hostId}:${absolutePath}` → content
   const commits = new Map<string, CommitFile[] | "unavailable">(); // `${environmentId}:${sha}`
   const viewed = new Map<string, { path: string; revision: string }[]>();
   const patches = new Map<string, string>(); // path → patch
+  const truncated = new Set<string>(); // commits whose file list bb--git truncates
+  const viewedUnavailable = new Set<string>(); // environments whose Viewed marks fail (removed worktree)
   const gitCalls: { method: string; input: unknown }[] = [];
+  const homes = new Map([
+    ["h1", HOME],
+    ["h2", REMOTE_HOME],
+  ]);
+  // Thread event log for recordedModel: newest last, seq ascending.
+  const events = new Map<string, { seq: number; type: string; data: unknown }[]>();
   let sendError: Error | null = null;
 
   const { bb, harness } = createFakePluginHost({ pluginId: PLUGIN_ID, agentSkillIds: ["fsde-bb-plugin"] });
@@ -108,7 +118,30 @@ export async function createWorld() {
     if (!project) throw new Error("unknown project " + projectId);
     return { id: projectId, sources: [{ hostId: project.hostId, path: project.path, isDefault: true }] };
   });
-  stub("hosts.directory", async () => ({ directory: HOME }));
+  stub("hosts.directory", async ({ hostId }: { hostId: string }) => {
+    const directory = homes.get(hostId);
+    if (!directory) throw new Error("unknown host " + hostId);
+    return { directory };
+  });
+  stub(
+    "threads.events.list",
+    async (args: {
+      threadId: string;
+      types: string[];
+      beforeSeq?: string;
+      afterSeq?: string;
+      limit: string;
+    }) =>
+      (events.get(args.threadId) ?? [])
+        .filter(
+          (e) =>
+            args.types.includes(e.type) &&
+            (args.beforeSeq === undefined || e.seq < Number(args.beforeSeq)) &&
+            (args.afterSeq === undefined || e.seq > Number(args.afterSeq)),
+        )
+        .reverse()
+        .slice(0, Number(args.limit)),
+  );
   stub("files.read", async ({ hostId, path }: { hostId: string; path: string }) => {
     const content = files.get(hostId + ":" + path);
     if (content === undefined)
@@ -138,7 +171,7 @@ export async function createWorld() {
           };
         return {
           outcome: "available",
-          truncated: false,
+          truncated: truncated.has(parsed.environmentId + ":" + parsed.target.sha),
           shortstat: "",
           mergeBaseRef: null,
           initialPatches: [],
@@ -152,6 +185,8 @@ export async function createWorld() {
           })),
         };
       }
+      if (method === "viewed" && viewedUnavailable.has(parsed.environmentId))
+        throw new Error("unknown environment " + parsed.environmentId);
       if (method === "viewed")
         return { files: viewed.get(parsed.environmentId + ":" + parsed.target.sha) ?? [] };
       if (method === "patches") {
@@ -181,7 +216,10 @@ export async function createWorld() {
     commits,
     viewed,
     patches,
+    truncated,
+    viewedUnavailable,
     gitCalls,
+    events,
     failSend(error: Error | null) {
       sendError = error;
     },

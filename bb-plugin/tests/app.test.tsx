@@ -345,3 +345,363 @@ describe("In-thread слоты на обычных тредах", () => {
     });
   });
 });
+
+const Pult = panel.component as ComponentType<{ subPath: string }>;
+const config = {
+  models: { "implement.standard": ["model-a/high"], "review.standard": ["model-r"] },
+  cross_provider_review: true,
+  rules: ["user-rule", "project-rule"],
+  sources: {
+    "implement.standard": "project",
+    "implement.complex": "default",
+    "checks.standard": "default",
+    "checks.complex": "default",
+    "review.standard": "user",
+    "spike.standard": "default",
+    "spike.complex": "default",
+    cross_provider_review: "override",
+    rules: "project",
+  },
+  layers: [
+    { source: "default", present: true, models: {}, rules: [] },
+    {
+      source: "user",
+      path: "/home/u/.config/fsde/dev-workflow.yaml",
+      present: true,
+      models: {},
+      rules: ["user-rule"],
+    },
+    {
+      source: "project",
+      path: "/repo/.fsde/dev-workflow.yaml",
+      present: true,
+      models: {},
+      rules: ["project-rule"],
+    },
+  ],
+};
+const thread = (id: string, projectId: string) =>
+  ({ status: "ready", thread: { id, projectId, providerId: "prov", status: "idle" } }) as never;
+const tabs = (card: HTMLElement) => within(card.querySelector<HTMLElement>(".fs-tabs")!);
+
+describe("Форма «+ Новое»", () => {
+  const rpc = {
+    listChanges: () => [],
+    listProjectBranches: () => ({ branches: ["main", "feature"], defaultBranch: "main", truncated: false }),
+    resolveConfig: () => config,
+    startChange: () => ({ threadId: "new-thread" }),
+  };
+
+  test("Ветка по умолчанию не дублируется в списке веток", async () => {
+    // When
+    const slot = renderSlot({ component: Pult }, { subPath: "new/p2" }, { rpc, sidebarThreads });
+
+    // Then
+    const select = await slot.findByRole("combobox", { name: /^Базовая ветка/ });
+    await waitFor(() =>
+      expect(
+        within(select)
+          .getAllByRole("option")
+          .map((o) => o.textContent),
+      ).toEqual(["main", "feature"]),
+    );
+    expect((within(select).getByRole("option", { name: "main" }) as HTMLOptionElement).value).toBe("");
+  });
+
+  test("Создаёт изменение в выбранном проекте с явными overrides и открывает карточку", async () => {
+    // Given
+    const slot = renderSlot({ component: Pult }, { subPath: "new/p2" }, { rpc, sidebarThreads });
+    expect((slot.getByRole("combobox", { name: /^Проект/ }) as HTMLSelectElement).value).toBe("p2");
+    fireEvent.change(await slot.findByRole("textbox", { name: /Название изменения/ }), {
+      target: { value: "feature-q" },
+    });
+    fireEvent.change(slot.getByRole("textbox", { name: /Задача оркестратору/ }), {
+      target: { value: "Сделай Q" },
+    });
+    fireEvent.change(slot.getByRole("textbox", { name: /^implement\.standard/ }), {
+      target: { value: " m1 \n\n m2\n" },
+    });
+    const submit = slot.getByRole("button", { name: "Создать изменение" });
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+
+    // When
+    fireEvent.click(submit);
+
+    // Then
+    await waitFor(() =>
+      expect(slot.inspection.navigateCalls).toContainEqual({
+        method: "toPluginPanel",
+        path: "pult",
+        options: { subPath: "change/new-thread" },
+      }),
+    );
+    expect(slot.inspection.rpcCalls.find((c) => c.method === "startChange")!.input).toEqual({
+      projectId: "p2",
+      change: "feature-q",
+      prompt: "Сделай Q",
+      overrides: { models: { "implement.standard": ["m1", "m2"] } },
+    });
+  });
+
+  test("Неизвестный проект в маршруте заменяется первым доступным", async () => {
+    const slot = renderSlot({ component: Pult }, { subPath: "new/zzz" }, { rpc, sidebarThreads });
+    expect((slot.getByRole("combobox", { name: /^Проект/ }) as HTMLSelectElement).value).toBe("p1");
+    await waitFor(() =>
+      expect(
+        slot.inspection.rpcCalls.filter((c) => c.method === "listProjectBranches").map((c) => c.input),
+      ).toEqual([{ projectId: "p1" }]),
+    );
+  });
+});
+
+describe("Карточка изменения: вкладки", () => {
+  const card = change("card", "p1", { stage: "acceptance", status: "waiting_user" });
+  card.workflow.stages.implementation = {
+    status: "done",
+    childThreadId: "child",
+    commits: [],
+    artifactPaths: [],
+    updatedAt: 1,
+  };
+  function renderCard(state: Change = card) {
+    return renderSlot(
+      { component: Pult },
+      { subPath: "change/card" },
+      {
+        rpc: {
+          listChanges: () => [state],
+          stageFiles: () => [],
+          resolveConfig: () => config,
+          recordedModel: () => ({ model: "model-a", reasoningLevel: "high" }),
+          submitAcceptance: () => state.workflow,
+        },
+        sidebarThreads,
+        threads: { child: thread("child", "p1") },
+      },
+    );
+  }
+
+  test("«Модели» показывает план из каскада и факт дочернего треда с отметкой «по плану»", async () => {
+    // Given
+    const slot = renderCard();
+
+    // When
+    fireEvent.click(tabs(await slot.findByRole("article")).getByRole("button", { name: "Модели" }));
+
+    // Then
+    const row = (await slot.findByRole("cell", { name: "Реализация" })).closest("tr")!;
+    expect(row.textContent).toContain("standard · model-a/high");
+    await waitFor(() => expect(row.textContent).toContain("prov · model-a/high · по плану"));
+    expect(slot.inspection.rpcCalls).toContainEqual(
+      expect.objectContaining({ method: "resolveConfig", input: { projectId: "p1", threadId: "card" } }),
+    );
+  });
+
+  test("«Настройки» показывает инспектор: значение и источник каждого ключа, rules по слоям", async () => {
+    // Given
+    const slot = renderCard();
+
+    // When
+    fireEvent.click(tabs(await slot.findByRole("article")).getByRole("button", { name: "Настройки" }));
+
+    // Then
+    const cells = async (key: string) =>
+      Array.from(
+        (await slot.findByRole("cell", { name: key })).closest("tr")!.querySelectorAll("td"),
+        (td) => td.textContent,
+      );
+    expect(await cells("implement.standard")).toEqual(["implement.standard", "model-a/high", "project"]);
+    expect(await cells("review.standard")).toEqual(["review.standard", "model-r", "user"]);
+    expect(await cells("cross_provider_review")).toEqual(["cross_provider_review", "Да", "override"]);
+    const rules = slot.getAllByRole("cell", { name: "rules" }).map((td) => td.closest("tr")!.textContent);
+    expect(rules).toEqual(["rulesuser-ruleuser", "rulesproject-ruleproject"]);
+  });
+
+  test("«Приёмка» отправляет решение о доработке с выбранным этапом", async () => {
+    // Given
+    const slot = renderCard();
+    fireEvent.click(tabs(await slot.findByRole("article")).getByRole("button", { name: "Приёмка" }));
+
+    // When
+    fireEvent.change(slot.getByRole("combobox", { name: /^Решение/ }), { target: { value: "rework" } });
+    fireEvent.change(slot.getByRole("combobox", { name: /^Продолжить с этапа/ }), {
+      target: { value: "checks" },
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Передать решение" }));
+
+    // Then
+    await waitFor(() =>
+      expect(slot.inspection.rpcCalls).toContainEqual(
+        expect.objectContaining({
+          method: "submitAcceptance",
+          input: { threadId: "card", outcome: "rework", targetStage: "checks" },
+        }),
+      ),
+    );
+  });
+
+  test("«Приёмка» не показывает форму для завершённого изменения", async () => {
+    const done = change("card", "p1", { stage: "acceptance", status: "done" });
+    const slot = renderCard(done);
+    fireEvent.click(tabs(await slot.findByRole("article")).getByRole("button", { name: "Приёмка" }));
+    expect(slot.queryByRole("button", { name: "Передать решение" })).toBeNull();
+    expect(slot.getByText("Решение можно принять на этапе приёмки.")).toBeTruthy();
+  });
+});
+
+describe("Карточка вне текущей выборки (LinkedChange)", () => {
+  test("Ссылка на тред изменения, которого нет в списке, открывает его карточку", async () => {
+    // When
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "change/linked" },
+      {
+        rpc: { listChanges: () => [], threadWorkflow: () => workflow("linked-change"), stageFiles: () => [] },
+        sidebarThreads,
+        threads: { linked: thread("linked", "p2") },
+      },
+    );
+
+    // Then
+    expect(await slot.findByRole("heading", { name: "linked-change" })).toBeTruthy();
+    expect(slot.inspection.rpcCalls).toContainEqual(
+      expect.objectContaining({ method: "threadWorkflow", input: { threadId: "linked" } }),
+    );
+  });
+
+  test("Неизвестный тред — сообщение о недоступной карточке", async () => {
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "change/ghost" },
+      {
+        rpc: { listChanges: () => [], threadWorkflow: () => null },
+        sidebarThreads,
+      },
+    );
+    expect(await slot.findByText("Карточка изменения недоступна.")).toBeTruthy();
+  });
+
+  test("В выборке проекта отсутствующая карточка не подгружается отдельно", async () => {
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "project/p1/change/ghost" },
+      {
+        rpc: { listChanges: () => [] },
+        sidebarThreads,
+      },
+    );
+    expect(await slot.findByText("Изменение отсутствует в этой выборке.")).toBeTruthy();
+    expect(slot.inspection.rpcCalls.map((c) => c.method)).not.toContain("threadWorkflow");
+  });
+});
+
+describe("Бейдж навигации", () => {
+  const useBadge = panel.experimental_useBadge!;
+  function Badge() {
+    return <output>{JSON.stringify(useBadge())}</output>;
+  }
+
+  test("Считает изменения со статусом waiting_user и rework", async () => {
+    const slot = renderSlot(
+      { component: Badge },
+      {},
+      {
+        rpc: { listChanges: () => [...changes, change("rw", "p1", { status: "rework" })] },
+        settings: allSurfaces,
+      },
+    );
+    await waitFor(() =>
+      expect(JSON.parse(slot.container.textContent!)).toEqual({ count: 2, label: "Ждут решения: 2" }),
+    );
+  });
+
+  test("Нет ожидающих — null; выключенный бейдж не делает запросов", async () => {
+    const empty = renderSlot(
+      { component: Badge },
+      {},
+      {
+        rpc: { listChanges: () => [changes[0]] },
+        settings: allSurfaces,
+      },
+    );
+    await waitFor(() => expect(empty.inspection.rpcCalls.length).toBe(1));
+    await settle();
+    expect(empty.container.textContent).toBe("null");
+    cleanup();
+
+    const off = renderSlot(
+      { component: Badge },
+      {},
+      {
+        rpc: { listChanges: () => changes },
+        settings: { ...allSurfaces, showNavBadge: false },
+      },
+    );
+    await settle();
+    expect(off.container.textContent).toBe("null");
+    expect(off.inspection.rpcCalls).toEqual([]);
+  });
+});
+
+describe("Дифф файла: сброс состояния при переключении", () => {
+  test("Ошибка Viewed одного файла не переносится на другой файл", async () => {
+    // Given
+    const commit = { sha: "aaaa1111", environmentId: "env-1" };
+    const files: StageFile[] = [
+      { path: "a.ts", status: "added", revision: "ra", viewed: false, origin: "commit", commit },
+      { path: "b.ts", status: "added", revision: "rb", viewed: false, origin: "commit", commit },
+    ];
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "change/card" },
+      {
+        rpc: {
+          listChanges: () => [change("card", "p1", { stage: "implementation" })],
+          stageFiles: () => files,
+          stageFileDiff: () => ({ patch: "", truncated: false }),
+          toggleFileViewed: () => {
+            throw new Error("viewed failed");
+          },
+        },
+        sidebarThreads,
+      },
+    );
+    fireEvent.click(await slot.findByRole("button", { name: /a\.ts/ }));
+    fireEvent.click(await slot.findByRole("checkbox"));
+    expect(await slot.findByText("viewed failed")).toBeTruthy();
+
+    // When
+    fireEvent.click(slot.getByRole("button", { name: /b\.ts/ }));
+
+    // Then
+    await slot.findByText("b.ts", { selector: "b" });
+    expect(slot.queryByText("viewed failed")).toBeNull();
+  });
+});
+
+describe("Роутер Пульта", () => {
+  test.each(["%E0%A4%A", "project/%", "change/%zz"])(
+    "Битая %%-последовательность %s не роняет Пульт",
+    async (subPath) => {
+      // When
+      const slot = renderSlot(
+        { component: Pult },
+        { subPath },
+        { rpc: { listChanges: () => changes }, sidebarThreads },
+      );
+      const sidebar = renderSlot(
+        { component: panel.experimental_sidebar! },
+        { subPath },
+        {
+          rpc: { listChanges: () => changes },
+          sidebarThreads,
+        },
+      );
+
+      // Then
+      expect(await slot.findByRole("heading", { level: 1, name: "Изменения" })).toBeTruthy();
+      expect(await slot.findByText("only-p1")).toBeTruthy();
+      expect(sidebar.getByRole("button", { name: /^Все проекты/ }).getAttribute("aria-pressed")).toBe("true");
+    },
+  );
+});

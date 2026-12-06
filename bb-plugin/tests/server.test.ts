@@ -1,4 +1,4 @@
-import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
+import { makePluginAgentConfigurationContext, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, test } from "vitest";
 import { metadata, type Workflow } from "../workflow";
 import { createWorld, workflow } from "./fake-world";
@@ -555,5 +555,206 @@ describe("RPC submitAcceptance", () => {
     // Then
     await expect(call).rejects.toThrow("thread busy");
     expect(world.metadata.get("root")).toEqual(onAcceptance());
+  });
+});
+
+describe("RPC submitAcceptance: форма решения", () => {
+  const onAcceptance = () => workflow("c", { stage: "acceptance", status: "waiting_user" });
+  const sentText = (world: Awaited<ReturnType<typeof createWorld>>) =>
+    (world.harness.inspection.sdk.callsTo("threads.send")[0] as [any])[0].input[0].text as string;
+
+  test("Частичная приёмка продолжает с выбранного этапа в активном статусе и новым раундом", async () => {
+    // Given
+    const world = await createWorld();
+    world.seed("root", onAcceptance());
+
+    // When
+    await world.rpc("submitAcceptance", {
+      threadId: "root",
+      outcome: "partial",
+      targetStage: "review",
+      note: "часть",
+    });
+
+    // Then
+    expect(world.stored("root")).toMatchObject({
+      stage: "review",
+      status: "active",
+      round: 2,
+      acceptance: { outcome: "partial", targetStage: "review", note: "часть" },
+    });
+    expect(world.stored("root")!.stages.review!.status).toBe("active");
+    expect(sentText(world)).toContain('"targetStage":"review"');
+  });
+
+  test("Частичная приёмка без этапа фиксирует фактический этап продолжения", async () => {
+    const world = await createWorld();
+    world.seed("root", onAcceptance());
+    await world.rpc("submitAcceptance", { threadId: "root", outcome: "partial" });
+    expect(world.stored("root")).toMatchObject({
+      stage: "implementation",
+      acceptance: { outcome: "partial", targetStage: "implementation" },
+    });
+  });
+
+  test("Полная приёмка не сохраняет и не отправляет лишний targetStage", async () => {
+    // Given
+    const world = await createWorld();
+    world.seed("root", onAcceptance());
+
+    // When
+    await world.rpc("submitAcceptance", { threadId: "root", outcome: "full", targetStage: "checks" });
+
+    // Then
+    expect(world.stored("root")!.stage).toBe("archive");
+    expect(world.stored("root")!.acceptance).not.toHaveProperty("targetStage");
+    expect(sentText(world)).not.toContain("targetStage");
+  });
+
+  test("Ошибка отправки восстанавливает предыдущее решение по приёмке", async () => {
+    // Given
+    const world = await createWorld();
+    const previous = workflow("c", {
+      stage: "acceptance",
+      status: "waiting_user",
+      round: 2,
+      acceptance: { outcome: "rework", targetStage: "checks", note: "старое", decidedAt: 5 },
+    });
+    world.seed("root", previous);
+    world.failSend(new Error("thread busy"));
+
+    // When
+    const call = world.rpc("submitAcceptance", { threadId: "root", outcome: "full", note: "новое" });
+
+    // Then
+    await expect(call).rejects.toThrow("thread busy");
+    expect(world.metadata.get("root")).toEqual(previous);
+  });
+
+  test("Повторная приёмка завершённого изменения отклоняется", async () => {
+    const world = await createWorld();
+    const done = workflow("c", { stage: "acceptance", status: "done" });
+    world.seed("root", done);
+    await expect(world.rpc("submitAcceptance", { threadId: "root", outcome: "full" })).rejects.toThrow();
+    expect(world.metadata.get("root")).toEqual(done);
+  });
+});
+
+describe("RPC listChanges: архив на нескольких страницах", () => {
+  test("Свежий архив на второй странице находится, даже если первая целиком из старых архивов", async () => {
+    // Given
+    const world = await createWorld();
+    const old = Date.now() - 40 * 24 * 60 * 60 * 1000;
+    for (let i = 0; i < 100; i++)
+      world.seed("old" + i, workflow("old" + i, { stage: "archive", status: "done" }), { archivedAt: old });
+    world.seed("fresh", workflow("fresh", { stage: "archive", status: "done" }), { archivedAt: Date.now() });
+
+    // When
+    const changes = await world.rpc("listChanges", {});
+
+    // Then
+    expect(changes.map((c: { threadId: string }) => c.threadId)).toEqual(["fresh"]);
+  });
+});
+
+describe("Realtime-обновление Пульта по событиям тредов", () => {
+  test.each(["thread.archived", "thread.unarchived", "thread.deleted"] as const)(
+    "%s публикует workflow-changed и инвалидирует список изменений",
+    async (event) => {
+      // Given
+      const world = await createWorld();
+
+      // When
+      const { errors } = await world.harness.behavior.emitThreadEvent(event, {
+        thread: makeThreadResponse({ id: "root" }),
+      });
+
+      // Then
+      expect(errors).toEqual([]);
+      expect(world.harness.realtimeSignals).toContainEqual(
+        expect.objectContaining({ channel: "workflow-changed", payload: { threadId: "root" } }),
+      );
+      expect(world.harness.experimental_rpcInvalidations.flat(2)).toEqual(
+        expect.arrayContaining(["changes", "thread:root"]),
+      );
+    },
+  );
+});
+
+describe("RPC recordedModel", () => {
+  const started = { seq: 10, type: "turn/started", data: {} };
+  const requested = (model: string) => ({
+    seq: 9,
+    type: "client/turn/requested",
+    data: { execution: { model, reasoningLevel: "high" } },
+  });
+
+  test("Возвращает модель и reasoning последнего запущенного хода", async () => {
+    const world = await createWorld();
+    world.events.set("child", [requested("model-a"), started]);
+    expect(await world.rpc("recordedModel", { threadId: "child" })).toEqual({
+      model: "model-a",
+      reasoningLevel: "high",
+    });
+  });
+
+  test("Фоллбэк провайдера после старта хода заменяет запрошенную модель", async () => {
+    const world = await createWorld();
+    world.events.set("child", [
+      requested("model-a"),
+      started,
+      { seq: 11, type: "provider/modelFallback", data: { fallbackModel: "model-b" } },
+    ]);
+    expect(await world.rpc("recordedModel", { threadId: "child" })).toMatchObject({ model: "model-b" });
+  });
+
+  test.each([
+    ["пустая строка модели", [requested(""), started]],
+    ["пробельная строка модели", [requested("   "), started]],
+    ["ход ещё не запускался", []],
+  ])("%s → null", async (_name, events) => {
+    const world = await createWorld();
+    world.events.set("child", events);
+    expect(await world.rpc("recordedModel", { threadId: "child" })).toBeNull();
+  });
+});
+
+describe("bb.agents.configure: side-чат и пустые overrides", () => {
+  test("Side-чат (fork плагина side-chat) не получает fsde_workflow_*", async () => {
+    // Given
+    const world = await createWorld();
+    const context = makePluginAgentConfigurationContext({
+      origin: { kind: "fork", pluginId: "side-chat" },
+      pluginMetadata: workflow() as never,
+    });
+
+    // When
+    const result = await world.harness.behavior.resolveAgentConfiguration(context);
+
+    // Then
+    expect(result.tools).toEqual([]);
+    expect(result.skills).toEqual([]);
+  });
+
+  test.each([
+    ["overrides: {}", {}],
+    ["overrides: { models: {} }", { models: {} }],
+  ])("%s не добавляется в инструкции", async (_name, overrides) => {
+    const world = await createWorld();
+    const context = makePluginAgentConfigurationContext({
+      pluginMetadata: workflow("c", { overrides }) as never,
+    });
+    const result = await world.harness.behavior.resolveAgentConfiguration(context);
+    expect(result.tools).toHaveLength(3);
+    expect(result.instructions).not.toContain("переопределения");
+  });
+
+  test("cross_provider_review: false без моделей — значимый override и попадает в инструкции", async () => {
+    const world = await createWorld();
+    const context = makePluginAgentConfigurationContext({
+      pluginMetadata: workflow("c", { overrides: { cross_provider_review: false } }) as never,
+    });
+    const result = await world.harness.behavior.resolveAgentConfiguration(context);
+    expect(result.instructions).toContain('{"cross_provider_review":false}');
   });
 });

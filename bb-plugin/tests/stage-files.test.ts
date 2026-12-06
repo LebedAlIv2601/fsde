@@ -245,3 +245,136 @@ describe("RPC toggleFileViewed", () => {
     ]);
   });
 });
+
+describe("Архивный снимок: регрессии ревью", () => {
+  test("stageFiles переходит на снимок, если после удаления окружения падает viewed", async () => {
+    // Given
+    const world = await createWorld();
+    world.seed(
+      "root",
+      withImplementation(
+        { commits: [{ sha: SHA_A, environmentId: "env-gone" }], artifactPaths: ["notes.md"] },
+        {
+          stage: "archive",
+          status: "done",
+          archivedFilesSnapshot: [
+            { stage: "implementation", files: [{ path: "src/a.ts", status: "added" }] },
+          ],
+        },
+      ),
+    );
+    // The commit is still readable (squash-merged into the base), but the worktree is gone.
+    world.commits.set("env-gone:" + SHA_A, [
+      { path: "src/a.ts", changeKind: "added", revision: "ra", additions: 1, deletions: 0 },
+    ]);
+    world.viewedUnavailable.add("env-gone");
+
+    // When
+    const files = await world.rpc("stageFiles", { threadId: "root", stage: "implementation" });
+
+    // Then
+    expect(files).toEqual([
+      { path: "src/a.ts", status: "added", origin: "snapshot" },
+      { path: "notes.md", status: "artifact", origin: "artifact" },
+    ]);
+  });
+
+  test("Падение viewed без снимка — явная ошибка", async () => {
+    const world = await createWorld();
+    world.seed("root", withImplementation({ commits: [{ sha: SHA_A, environmentId: "env-gone" }] }));
+    world.commits.set("env-gone:" + SHA_A, []);
+    world.viewedUnavailable.add("env-gone");
+    await expect(world.rpc("stageFiles", { threadId: "root", stage: "implementation" })).rejects.toThrow(
+      "unknown environment",
+    );
+  });
+
+  test("Снимок дедуплицирует путь в одном окружении и различает окружения", async () => {
+    // Given
+    const world = await createWorld();
+    const state = withImplementation({
+      commits: [
+        { sha: SHA_A, environmentId: "env-1" },
+        { sha: SHA_B, environmentId: "env-1" },
+        { sha: "cccc3333", environmentId: "env-2" },
+      ],
+    });
+    state.stages.checks = {
+      status: "done",
+      commits: [
+        { sha: "dddd4444", environmentId: "env-1" },
+        { sha: "eeee5555", environmentId: "env-1" },
+      ],
+      artifactPaths: [],
+      updatedAt: 1,
+    };
+    world.seed("root", state);
+    world.commits.set("env-1:" + SHA_A, [
+      { path: "src/a.ts", changeKind: "added", revision: "r1", additions: 5, deletions: 0 },
+    ]);
+    world.commits.set("env-1:" + SHA_B, [
+      { path: "src/a.ts", changeKind: "modified", revision: "r2", additions: 2, deletions: 1 },
+    ]);
+    world.commits.set("env-2:cccc3333", [
+      { path: "src/a.ts", changeKind: "added", revision: "r3", additions: 9, deletions: 0 },
+    ]);
+    world.commits.set("env-1:dddd4444", [
+      { path: "t.test.ts", changeKind: "added", revision: "r4", additions: 1, deletions: 0 },
+    ]);
+    world.commits.set("env-1:eeee5555", [
+      { path: "t.test.ts", changeKind: "modified", revision: "r5", additions: 3, deletions: 0 },
+    ]);
+
+    // When
+    await world.tool("fsde_workflow_archive_snapshot", {});
+
+    // Then
+    const snapshot = world.stored("root")!.archivedFilesSnapshot!;
+    const implementation = snapshot.find((row) => row.stage === "implementation")!.files;
+    expect(implementation).toHaveLength(2);
+    expect(implementation.map((f) => [f.environmentId, f.path]).sort()).toEqual([
+      ["env-1", "src/a.ts"],
+      ["env-2", "src/a.ts"],
+    ]);
+    // A single-environment stage keeps the compact form without environmentId.
+    expect(snapshot.find((row) => row.stage === "checks")!.files).toEqual([
+      expect.objectContaining({ path: "t.test.ts" }),
+    ]);
+    expect(snapshot.find((row) => row.stage === "checks")!.files[0]).not.toHaveProperty("environmentId");
+  });
+
+  test("Усечённый список файлов коммита помечается truncated в stageFiles и снимке", async () => {
+    // Given
+    const world = await createWorld();
+    world.seed("root", withImplementation({ commits: [{ sha: SHA_A, environmentId: "env-1" }] }));
+    world.commits.set("env-1:" + SHA_A, [
+      { path: "src/a.ts", changeKind: "added", revision: "r1", additions: 1, deletions: 0 },
+    ]);
+    world.truncated.add("env-1:" + SHA_A);
+
+    // When
+    const files = await world.rpc("stageFiles", { threadId: "root", stage: "implementation" });
+    await world.tool("fsde_workflow_archive_snapshot", {});
+
+    // Then
+    expect(files).toEqual([expect.objectContaining({ path: "src/a.ts", origin: "commit", truncated: true })]);
+    expect(
+      world.stored("root")!.archivedFilesSnapshot!.find((r) => r.stage === "implementation"),
+    ).toMatchObject({
+      truncated: true,
+      files: [{ path: "src/a.ts" }],
+    });
+  });
+
+  test("Полный список файлов не помечается truncated", async () => {
+    const world = await createWorld();
+    world.seed("root", withImplementation({ commits: [{ sha: SHA_A, environmentId: "env-1" }] }));
+    world.commits.set("env-1:" + SHA_A, [
+      { path: "src/a.ts", changeKind: "added", revision: "r1", additions: 1, deletions: 0 },
+    ]);
+    const files = await world.rpc("stageFiles", { threadId: "root", stage: "implementation" });
+    await world.tool("fsde_workflow_archive_snapshot", {});
+    expect(files[0]).not.toHaveProperty("truncated");
+    expect(world.stored("root")!.archivedFilesSnapshot![0]).not.toHaveProperty("truncated");
+  });
+});
