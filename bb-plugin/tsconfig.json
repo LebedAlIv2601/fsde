@@ -17,6 +17,8 @@
   },
   "include": [
     "*.ts",
-    "*.tsx"
+    "*.tsx",
+    "tests/**/*.ts",
+    "tests/**/*.tsx"
   ]
 }

@@ -26,6 +26,6 @@
 
 ## Сборка и проверки
 
-- В `bb-plugin/` выполните `npm ci`, `bb plugin types --check`, `npm run typecheck` и `npm run build`. Контракт Git RPC проверяется командой `bb plugin rpc inspect bb--git`.
+- В `bb-plugin/` выполните `npm ci`, `npm test`, `bb plugin types --check`, `npm run typecheck` и `npm run build`. Контракт Git RPC проверяется командой `bb plugin rpc inspect bb--git`.
 
 - `bash tests/cli.sh` — тесты CLI `fsde` (bash-раннер без зависимостей, без сети; архив собирается из `HEAD`, поэтому запускай на закоммиченном состоянии скиллов). `FSDE_BIN=<путь>` подменяет проверяемый скрипт.
