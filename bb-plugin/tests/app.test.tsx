@@ -684,10 +684,10 @@ describe("Форма «+ Новое»", () => {
     resolveConfig: () => config,
     startChange: () => ({ threadId: "new-thread" }),
   };
-  const picker = (slot: RenderedSlot, profile: string) =>
-    within(slot.getByText(profile, { selector: "strong" }).closest<HTMLElement>(".fs-model-profile")!);
+  const picker = (slot: RenderedSlot, profile: string) => within(slot.getByRole("group", { name: profile }));
   async function choose(slot: RenderedSlot, profile: string, model: string, reasoning: string) {
     const p = picker(slot, profile);
+    fireEvent.click(p.getByRole("button", { name: "Переопределить" }));
     fireEvent.change(p.getByRole("textbox", { name: "Model" }), { target: { value: model } });
     fireEvent.change(p.getByRole("textbox", { name: "Reasoning level" }), { target: { value: reasoning } });
     fireEvent.click(p.getByRole("button", { name: "Apply execution selection" }));
@@ -717,31 +717,46 @@ describe("Форма «+ Новое»", () => {
     expect(slot.queryByRole("combobox", { name: /^Workspace/ })).toBeNull();
   });
 
-  test("Модели выбираются через ProviderModelPicker на хосте проекта, «Наследовать» снимает выбор", async () => {
+  test("Непереопределённый профиль показывает наследуемую модель с источником или «Модель среды»", async () => {
+    // When
+    const slot = renderSlot({ component: Pult }, { subPath: "new/p2" }, { rpc, sidebarThreads });
+
+    // Then
+    await waitFor(() =>
+      expect(picker(slot, "implement.standard").getByText("model-a/high · project")).toBeTruthy(),
+    );
+    expect(picker(slot, "review.standard").getByText("model-r · user")).toBeTruthy();
+    expect(picker(slot, "checks.standard").getByText("Модель среды")).toBeTruthy();
+    expect(slot.queryAllByTestId("bb-provider-model-picker")).toEqual([]);
+    expect(slot.getAllByRole("button", { name: "Переопределить" })).toHaveLength(7);
+  });
+
+  test("«Переопределить» открывает ProviderModelPicker на хосте проекта, «×» возвращает наследование", async () => {
     // Given
     const slot = renderSlot({ component: Pult }, { subPath: "new/p2" }, { rpc, sidebarThreads });
     fireEvent.change(await slot.findByRole("textbox", { name: /Задача оркестратору/ }), {
       target: { value: "Сделай Q" },
     });
-    expect(slot.getAllByTestId("bb-provider-model-picker")).toHaveLength(7);
-    expect(slot.getAllByTestId("bb-provider-model-picker")[0].dataset).toMatchObject({
-      routingKind: "host",
-      routingId: "h1",
-    });
-    const inherit = picker(slot, "review.standard").getByRole("button", { name: "Наследовать" });
-    expect((inherit as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(picker(slot, "review.standard").getByText("model-r · user")).toBeTruthy());
 
     // When
     await choose(slot, "implement.standard", "model-x", "high");
-    await choose(slot, "review.standard", "model-r", "low");
-    expect((inherit as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(inherit);
+    await choose(slot, "review.standard", "model-r2", "low");
+    const review = picker(slot, "review.standard");
+    expect(review.getByTestId("bb-provider-model-picker").dataset).toMatchObject({
+      routingKind: "host",
+      routingId: "h1",
+    });
+    expect(review.queryByText("model-r · user")).toBeNull();
+    fireEvent.click(review.getByRole("button", { name: "Сбросить review.standard и наследовать модель" }));
     fireEvent.change(slot.getByRole("combobox", { name: /^Ревью другим провайдером/ }), {
       target: { value: "no" },
     });
     const input = await submit(slot);
 
     // Then
+    expect(review.getByText("model-r · user")).toBeTruthy();
+    expect(review.queryByTestId("bb-provider-model-picker")).toBeNull();
     expect(input).toEqual({
       projectId: "p2",
       prompt: "Сделай Q",
@@ -753,6 +768,16 @@ describe("Форма «+ Новое»", () => {
       path: "pult",
       options: { subPath: "change/new-thread" },
     });
+  });
+
+  test("Открытый, но не выбранный picker не создаёт override", async () => {
+    const slot = renderSlot({ component: Pult }, { subPath: "new/p1" }, { rpc, sidebarThreads });
+    fireEvent.change(await slot.findByRole("textbox", { name: /Задача оркестратору/ }), {
+      target: { value: "p" },
+    });
+    fireEvent.click(picker(slot, "spike.standard").getByRole("button", { name: "Переопределить" }));
+    expect(picker(slot, "spike.standard").getByTestId("bb-provider-model-picker")).toBeTruthy();
+    expect(await submit(slot)).toEqual({ projectId: "p1", prompt: "p", baseBranch: "main" });
   });
 
   test("Без выбранных моделей overrides не отправляются, выбранная ветка уходит как есть", async () => {
@@ -1173,9 +1198,8 @@ describe("Регрессии ревью: навигация, фильтр орк
     fireEvent.change(await slot.findByRole("textbox", { name: /Задача оркестратору/ }), {
       target: { value: "p" },
     });
-    const profile = within(
-      slot.getByText("checks.complex", { selector: "strong" }).closest<HTMLElement>(".fs-model-profile")!,
-    );
+    const profile = within(slot.getByRole("group", { name: "checks.complex" }));
+    fireEvent.click(profile.getByRole("button", { name: "Переопределить" }));
     expect((profile.getByRole("textbox", { name: "Reasoning level" }) as HTMLInputElement).value).toBe("");
 
     // When
@@ -1194,5 +1218,161 @@ describe("Регрессии ревью: навигация, фильтр орк
         overrides: { models: { "checks.complex": ["model-y"] } },
       }),
     );
+  });
+});
+
+describe("Сайдбар: системные фильтры отдельно от проектов", () => {
+  const sections = (slot: RenderedSlot) => {
+    const nav = slot.getByRole("navigation", { name: "Фильтр изменений" });
+    const system = nav.querySelector<HTMLElement>(".fs-side-system")!;
+    return {
+      system: within(system)
+        .getAllByRole("button")
+        .map((b) => b.firstChild!.textContent),
+      heading: within(nav).getByRole("heading", { level: 2 }).textContent,
+      projects: within(nav)
+        .getAllByRole("button")
+        .filter((b) => !system.contains(b))
+        .map((b) => b.firstChild!.textContent),
+    };
+  };
+
+  test("Режим bb: «Все проекты» и «Ждут меня» в системной группе, проекты — под заголовком «Проекты»", async () => {
+    const slot = renderSlot(
+      { component: panel.experimental_sidebar! },
+      { subPath: "" },
+      {
+        rpc: { ...discovered, listChanges: () => changes },
+      },
+    );
+    await slot.findByRole("button", { name: /^Alpha/ });
+    expect(sections(slot)).toEqual({
+      system: ["Все проекты", "Ждут меня"],
+      heading: "Проекты",
+      projects: ["Alpha", "Beta", "Workspace"],
+    });
+  });
+
+  test("Режим каталога: заголовок «Каталог проектов»", async () => {
+    const slot = renderSlot(
+      { component: panel.experimental_sidebar! },
+      { subPath: "" },
+      {
+        rpc: { listProjects: () => catalogChoices, listChanges: () => [] },
+      },
+    );
+    await slot.findByRole("button", { name: /^Shop/ });
+    expect(sections(slot)).toEqual({
+      system: ["Все проекты", "Ждут меня"],
+      heading: "Каталог проектов",
+      projects: ["Shop", "Local"],
+    });
+  });
+
+  test("Пока проектов нет, заголовок секции берётся из настройки режима", async () => {
+    const slot = renderSlot(
+      { component: panel.experimental_sidebar! },
+      { subPath: "" },
+      {
+        rpc: { listProjects: () => [], listChanges: () => [] },
+        settings: { projectDiscoveryMode: "catalog" },
+      },
+    );
+    await settle();
+    expect(slot.getByRole("heading", { level: 2 }).textContent).toBe("Каталог проектов");
+  });
+});
+
+describe("Шапка доски проекта: workspace и репозитории", () => {
+  const links = async (slot: RenderedSlot) =>
+    within(await slot.findByRole("list", { name: "Workspace и репозитории" }));
+
+  test("Проект BB: repo и workspace с bbProjectId открываются в BB", async () => {
+    // Given
+    const withWorkspace = projectChoices.map((p) =>
+      p.id === "p1"
+        ? {
+            ...p,
+            repos: [
+              ...p.repos,
+              {
+                projectId: "ws",
+                name: "Workspace",
+                role: "workspace" as const,
+                hostId: "h1",
+                path: "/repo/ws",
+              },
+            ],
+          }
+        : p,
+    );
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "project/p1" },
+      {
+        rpc: { listProjects: () => withWorkspace, listChanges: () => [] },
+      },
+    );
+
+    // When
+    const list = await links(slot);
+    const workspace = list.getByRole("button", { name: "workspace Workspace" });
+    fireEvent.click(list.getByRole("button", { name: "repo Alpha" }));
+    fireEvent.click(workspace);
+
+    // Then
+    expect(workspace.getAttribute("title")).toBe("/repo/ws");
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toProject", projectId: "p1" },
+      { method: "toProject", projectId: "ws" },
+    ]);
+  });
+
+  test("Каталог: пути без привязки к BB — моноширинные бейджи, не ссылки", async () => {
+    // When
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "catalog/shop" },
+      {
+        rpc: { listProjects: () => catalogChoices, listChanges: () => [] },
+      },
+    );
+
+    // Then
+    const list = await links(slot);
+    const items = list.getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(within(items[0]).queryByRole("button")).toBeNull();
+    expect(within(items[0]).getByText("/local/app", { selector: "code" })).toBeTruthy();
+    expect(within(items[0]).getByText("repo")).toBeTruthy();
+    expect(within(items[1]).getByRole("button", { name: "workspace /repo/ws" })).toBeTruthy();
+  });
+
+  test("На общей доске и «Ждут меня» блока привязок нет", async () => {
+    for (const subPath of ["", "waiting"]) {
+      const slot = renderSlot(
+        { component: Pult },
+        { subPath },
+        {
+          rpc: { ...discovered, listChanges: () => [] },
+        },
+      );
+      await settle();
+      expect(slot.queryByRole("list", { name: "Workspace и репозитории" })).toBeNull();
+      cleanup();
+    }
+  });
+
+  test("Маршрут project/<id> не берёт одноимённый проект каталога", async () => {
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "project/shop" },
+      {
+        rpc: { listProjects: () => catalogChoices, listChanges: () => [] },
+      },
+    );
+    await settle();
+    expect(slot.getByRole("heading", { level: 1 }).textContent).toBe("Изменения");
+    expect(slot.queryByRole("list", { name: "Workspace и репозитории" })).toBeNull();
   });
 });
