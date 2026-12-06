@@ -29,7 +29,30 @@
 | Файлы ранних этапов (до создания worktree/коммита) | `artifactPaths[]` в `pluginMetadata.stages[stage]` | Передаёт оркестратор через `fsde_workflow_update`. |
 | Файлы завершённого изменения после squash-merge | `archivedFilesSnapshot` в `pluginMetadata` | Снимается при архивации через `fsde_workflow_archive_snapshot` (списки файлов без диффов; дифф коммита архивации остаётся доступен в базовой ветке). |
 | Факт использованной модели этапа | Дочерний тред BB (`experimental_useThread(childThreadId)`) | Плагин хранит только `childThreadId` и сравнивает факт с планом. |
-| UI-настройки плагина | `bb.settings` | Глобальные флаги: `showThreadHeaderRow`, `showThreadContextItem`, `showNavBadge`. |
+| UI-настройки и привязки плагина | `bb.settings` | Глобальные настройки: `showThreadHeaderRow`, `showThreadContextItem`, `showNavBadge`, `orchestratorProjectId` (пусто = запуск в целевом проекте), `projectDiscoveryMode` (`"bb"` \| `"catalog"`), `catalogProjectId`, `projectWorkspaces` (карта `projectId → workspaceProjectId` для режима `"bb"`). |
+
+### Режимы определения проектов (`projectDiscoveryMode`)
+
+1. **`bb` (стандартный, по умолчанию):** проекты берутся из `bb.sdk.projects.list()`. Workspace при необходимости привязывается к проекту в настройках плагина (`projectWorkspaces`), а не в форме создания задачи.
+2. **`catalog` (каталог проектов, например Home Repo):** в настройках выбирается BB-проект каталога (`catalogProjectId`). Плагин читает `Projects/<slug>/INDEX.md` через `bb.sdk.files.listPaths` + `bb.sdk.files.read` и парсит YAML frontmatter:
+   ```yaml
+   ---
+   name: Project Name
+   workspace:
+     path: /path/to/workspace
+     bbProjectId: proj_...   # опционально
+   repos:
+     - name: app
+       path: /path/to/repo
+       bbProjectId: proj_... # опционально; иначе матчится по path с проектами BB
+   ---
+   ```
+   Проекты без frontmatter или без `workspace`/`repos` пропускаются (не-кодовые проекты). В форме создания задачи `workspace` не выбирается — подтягивается автоматически из описания проекта.
+
+### Выбор места запуска оркестратора (`orchestratorProjectId`)
+
+- Если `orchestratorProjectId` пуст: `startChange` создаёт тред в целевом проекте в новом `managed-worktree` от выбранной базовой ветки.
+- Если `orchestratorProjectId` задан: `startChange` всегда запускает оркестратора в `orchestratorProjectId` в его `project-default` окружении (без создания worktree в проекте-оркестраторе), а целевой проект, его репозитории/workspace и базовая ветка передаются в `pluginMetadata` и начальный промпт.
 
 ### Приоритет конфигурации (чем ближе к месту реализации, тем приоритетнее)
 
@@ -87,7 +110,8 @@ type StageRecord = {
 
 type WorkflowMetadataV1 = {
   version: 1;
-  change: string;
+  change?: string; // опционально; заголовок карточки берётся из thread.title (авто-заголовок BB)
+  catalogProject?: string; // slug проекта из каталога в режиме projectDiscoveryMode: "catalog"
   stage: Stage;
   status: ChangeStatus;
   round: number;
@@ -148,7 +172,8 @@ type WorkflowMetadataV1 = {
   - если коммиты недоступны после squash-merge, отдаёт данные из `archivedFilesSnapshot`.
 - `stageFileDiff({ environmentId, sha, path })` — читает дифф конкретного файла коммита через `bb--git` RPC (`patches` / `diff`).
 - `toggleFileViewed({ environmentId, sha, path, revision, viewed })` — вызывает `bb--git` `markViewed` / `clearViewed`.
-- `startChange({ projectId, baseBranch?, change, prompt, overrides?, workspaceProjectId? })` — создаёт корневой тред через `bb.sdk.threads.spawn` с начальным `pluginMetadata` (`version: 1`, `stage: "context"`, `status: "active"`, `repos`, явные `overrides`) и возвращает `threadId`.
+- `listProjects()` — возвращает проекты по текущему `projectDiscoveryMode` (`"bb"` с привязанными `projectWorkspaces` или `"catalog"` из `Projects/*/INDEX.md` с сопоставлением `bbProjectId`/`path`).
+- `startChange({ projectId?, catalogProject?, baseBranch?, prompt, overrides? })` — создаёт корневой тред через `bb.sdk.threads.spawn` **без `title`** (работает авто-заголовок BB). Если задан `orchestratorProjectId`, запускает тред в нём (`environment: { type: "project-default" }`); иначе в целевом `projectId` (`managed-worktree` от `baseBranch`). Workspace подтягивается автоматически из `projectWorkspaces` или frontmatter каталога.
 - `submitAcceptance({ threadId, outcome, note?, targetStage? })` — обновляет `pluginMetadata.acceptance` / `status` / `stage` и отправляет сообщение оркестратору через `bb.sdk.threads.send` (неблокирующая приёмка).
 
 ## 6. UI-поверхности (`app.tsx`)
@@ -178,8 +203,10 @@ flowchart LR
 2. **Гибридный in-thread UI:**
    - `experimental_threadHeaderRow`: рендерится только если у треда есть валидный `pluginMetadata` от `fsde-dev-workflow` (и включено в `bb.settings`), иначе `null`. Показывает компактную полосу этапов, индикатор возврата `↻N` и кнопку перехода в Пульт.
    - `experimental_threadContextItem`: 1 компактная строка/баннер со стадией и кнопкой перехода в Пульт (`null` на обычных тредах).
-3. **Настройки (`settingsSection`):**
-   - Переключатели `bb.settings` (UI-поверхности) + read-only справка по путям YAML.
+3. **Форма «+ Новое»:**
+   - Выбор проекта (из `bb` или `catalog`), базовая ветка (`projects.branches`, если у проекта есть `bbProjectId`), поле задачи оркестратору, просмотр каскада YAML и переопределения моделей через `experimental_ProviderModelPicker` (без `<textarea>`, без поля «Название изменения» и без поля `Workspace`).
+4. **Настройки (экран в Пульте + `settingsSection`):**
+   - Выбор проекта-оркестратора (`orchestratorProjectId`, опционально), выбор режима проектов (`bb` | `catalog`), выбор проекта каталога (`catalogProjectId`), привязка `workspace` к проектам в режиме `bb` (`projectWorkspaces`), UI-флаги (`showThreadHeaderRow`, `showThreadContextItem`, `showNavBadge`) + read-only справка по путям YAML.
 
 ## 7. Критерии проверки
 
