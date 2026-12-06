@@ -1,0 +1,221 @@
+import {
+  definePluginApp,
+  experimental_useSidebarThreads,
+  experimental_useThread,
+  useSettings,
+  type PluginNavPanelProps,
+} from "@get-bb/plugin-sdk/app";
+import { Details } from "./details";
+import { NewChange } from "./new-change";
+import { columns, inProject, names, Notice, statusNames, usePanel, useQuery, waiting } from "./ui";
+import { stages } from "./workflow";
+import "./style.css";
+
+function route(subPath: string) {
+  const segments = subPath.split("/").map(decodeURIComponent);
+  const [view, id] = segments;
+  const project = view === "project" ? id : undefined;
+  const waiting = view === "waiting";
+  const scope = project ? "project/" + project : waiting ? "waiting" : "";
+  const card = segments.slice(project ? 2 : waiting ? 1 : 0);
+  return {
+    scope,
+    project,
+    waiting,
+    newForm: view === "new",
+    initialProject: view === "new" ? id : undefined,
+    selected: card[0] === "change" ? card[1] : undefined,
+  };
+}
+function Sidebar({ subPath }: PluginNavPanelProps) {
+  const { projects } = experimental_useSidebarThreads();
+  const open = usePanel();
+  const query = useQuery("listChanges", {});
+  const changes = query.data ?? [];
+  const { scope } = route(subPath);
+  return (
+    <nav className="fs fs-side" aria-label="Фильтр изменений">
+      {[
+        { path: "", label: "Все проекты", count: changes.length },
+        { path: "waiting", label: "Ждут меня", count: changes.filter(waiting).length },
+        ...projects
+          .filter((p) => !p.isPersonal)
+          .map((p) => ({
+            path: "project/" + p.id,
+            label: p.name,
+            count: changes.filter((c) => inProject(c, p.id)).length,
+          })),
+      ].map((item) => (
+        <button key={item.path} aria-pressed={scope === item.path} onClick={() => open(item.path)}>
+          {item.label}
+          <small>{item.count}</small>
+        </button>
+      ))}
+      <Notice error={query.error} />
+    </nav>
+  );
+}
+
+function LinkedChange({ threadId }: { threadId: string }) {
+  const { thread, status } = experimental_useThread(threadId);
+  const state = useQuery("threadWorkflow", { threadId });
+  if (state.error || status === "error") return <Notice error={state.error ?? "Не удалось открыть тред."} />;
+  if (state.isLoading || status === "loading") return <Notice loading />;
+  if (!thread || !state.data) return <p>Карточка изменения недоступна.</p>;
+  return <Details change={{ threadId, projectId: thread.projectId, workflow: state.data }} />;
+}
+
+function Pult({ subPath }: PluginNavPanelProps) {
+  const filter = route(subPath);
+  const { projects } = experimental_useSidebarThreads();
+  const open = usePanel();
+  const query = useQuery("listChanges", filter.project ? { projectId: filter.project } : {}, !filter.newForm);
+  const changes = (query.data ?? []).filter((c) => !filter.waiting || waiting(c));
+  const selected = changes.find((c) => c.threadId === filter.selected);
+  return (
+    <main className="fs fs-main">
+      {filter.newForm ? (
+        <>
+          <button onClick={() => open("")}>← К доске</button>
+          <NewChange
+            projects={projects.filter((p) => !p.isPersonal)}
+            initialProject={filter.initialProject}
+          />
+        </>
+      ) : (
+        <>
+          <header>
+            <div>
+              <h1>
+                {filter.waiting
+                  ? "Ждут меня"
+                  : (projects.find((p) => p.id === filter.project)?.name ?? "Изменения")}
+              </h1>
+            </div>
+            <button
+              className="fs-primary"
+              onClick={() => open(filter.project ? "new/" + filter.project : "new")}
+            >
+              + Новое
+            </button>
+          </header>
+          <Notice error={query.error} loading={query.isLoading} />
+          <div className="fs-board">
+            {columns.map((col) => {
+              const cards = changes.filter((c) => col.stages.includes(c.workflow.stage));
+              return (
+                <section key={col.name}>
+                  <header>
+                    <h2>{col.name}</h2>
+                    <small>{cards.length}</small>
+                  </header>
+                  {cards.map((c) => (
+                    <button
+                      className="fs-card"
+                      key={c.threadId}
+                      aria-pressed={selected === c}
+                      onClick={() => open([filter.scope, "change", c.threadId].filter(Boolean).join("/"))}
+                    >
+                      <small>{projects.find((p) => p.id === c.projectId)?.name ?? c.projectId}</small>
+                      <b>{c.workflow.change}</b>
+                      <span>
+                        {names[c.workflow.stage]} · ↻{c.workflow.round}
+                      </span>
+                      <small className={waiting(c) ? "fs-attention" : ""}>
+                        {statusNames[c.workflow.status]}
+                      </small>
+                    </button>
+                  ))}
+                </section>
+              );
+            })}
+          </div>
+          {selected && <Details key={selected.threadId} change={selected} />}
+          {filter.selected &&
+            !selected &&
+            query.data &&
+            (filter.scope ? (
+              <p>Изменение отсутствует в этой выборке.</p>
+            ) : (
+              <LinkedChange key={filter.selected} threadId={filter.selected} />
+            ))}
+        </>
+      )}
+    </main>
+  );
+}
+
+function useBadge() {
+  const enabled = useSettings().values?.showNavBadge === true;
+  const changes = useQuery("listChanges", {}, enabled);
+  const count = changes.data?.filter(waiting).length ?? 0;
+  return enabled && count ? { count, label: "Ждут решения: " + count } : null;
+}
+function useThreadWorkflow(threadId: string, setting: string) {
+  const enabled = useSettings().values?.[setting] === true;
+  const query = useQuery("threadWorkflow", { threadId }, enabled);
+  return enabled && !query.error ? query.data : null;
+}
+function ThreadHeader({ threadId }: { threadId: string }) {
+  const state = useThreadWorkflow(threadId, "showThreadHeaderRow");
+  const open = usePanel();
+  if (!state) return null;
+  return (
+    <div className="fs fs-stepper" aria-label="Этапы изменения">
+      {stages
+        .filter((s) => s !== "spike" || state.stages.spike)
+        .map((s) => (
+          <span key={s} aria-current={state.stage === s ? "step" : undefined}>
+            {state.stages[s]?.status === "done" && "✓ "}
+            {names[s]}
+          </span>
+        ))}
+      <b>↻{state.round}</b>
+      <button onClick={() => open("change/" + threadId)}>Пульт ↗</button>
+    </div>
+  );
+}
+function ThreadContext({ threadId }: { threadId: string }) {
+  const state = useThreadWorkflow(threadId, "showThreadContextItem");
+  const open = usePanel();
+  if (!state) return null;
+  return (
+    <button className="fs-context" onClick={() => open("change/" + threadId)}>
+      {state.change} · {names[state.stage]} · {statusNames[state.status]} ↗
+    </button>
+  );
+}
+function useContextVisible({ threadId }: { threadId: string }) {
+  return Boolean(useThreadWorkflow(threadId, "showThreadContextItem"));
+}
+
+export default definePluginApp((app) => {
+  app.slots.navPanel({
+    id: "pult",
+    path: "pult",
+    title: "Пульт FSDE",
+    icon: "ListTodo",
+    component: Pult,
+    experimental_sidebar: Sidebar,
+    experimental_useBadge: useBadge,
+  });
+  app.slots.experimental_threadHeaderRow({ id: "stages", component: ThreadHeader });
+  app.slots.experimental_threadContextItem({
+    id: "change",
+    group: "workflow",
+    title: "Изменение FSDE",
+    banner: { useVisible: useContextVisible, summary: ThreadContext },
+  });
+  // BB renders the three declared boolean settings directly above this section.
+  app.slots.settingsSection({
+    id: "config",
+    title: "Конфигурация процесса",
+    component: () => (
+      <p>
+        Пользовательский YAML — <code>~/.config/fsde/dev-workflow.yaml</code>. Workspace и проект —{" "}
+        <code>.fsde/dev-workflow.yaml</code> в корне каждого. Значения и их источники доступны в карточке
+        изменения.
+      </p>
+    ),
+  });
+});

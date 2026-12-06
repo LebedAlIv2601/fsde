@@ -25,6 +25,12 @@ curl -fsSL https://raw.githubusercontent.com/LebedAlIv2601/fsde/main/fsde | bash
 
 Установка создаёт `~/.config/fsde/dev-workflow.yaml` из шаблона, если его ещё нет. Обновление сохраняет настройки, удаление скиллов сохраняет конфиг и выводит его путь.
 
+## Пульт для BB
+
+В `bb-plugin/` находится опциональный плагин `fsde-dev-workflow`. Пульт показывает изменения по проектам, файлы и диффы этапов и передаёт решение по приёмке оркестратору. Полоса этапов появляется в связанных тредах. Скиллы из `skills/` можно использовать самостоятельно.
+
+Для сборки перейдите в `bb-plugin/` и выполните `npm ci`, `bb plugin types --check`, `npm run typecheck` и `npm run build`. [Установка и работа с Пультом](bb-plugin/README.md).
+
 ## Скиллы
 
 | Скилл | Назначение |
@@ -38,6 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/LebedAlIv2601/fsde/main/fsde | bash
 | [fsde-archive-change](skills/fsde-archive-change/SKILL.md) | Перенос принятых решений в постоянные документы проекта и сохранение проверок. |
 | [fsde-run-spike](skills/fsde-run-spike/SKILL.md) | Эксперимент для проверки гипотезы или сравнения вариантов. |
 | [fsde-project-bootstrap](skills/fsde-project-bootstrap/SKILL.md) | Запускаемый каркас проекта с проверками или отдельный workspace-репозиторий продукта. |
+| [fsde-bb-plugin](bb-plugin/skills/fsde-bb-plugin/SKILL.md) | Инструменты карточки изменения в BB. Поставляется с Пультом. |
 
 ## Примеры запросов
 
