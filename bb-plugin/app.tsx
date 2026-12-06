@@ -6,19 +6,10 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { Details } from "./details";
 import { NewChange } from "./new-change";
-import {
-  ChangeTitle,
-  columns,
-  inProject,
-  names,
-  Notice,
-  statusNames,
-  usePanel,
-  useQuery,
-  waiting,
-} from "./ui";
+import { ChangeTitle, columns, names, Notice, statusNames, usePanel, useQuery, waiting } from "./ui";
 import { stages } from "./workflow";
-import { Settings } from "./settings";
+import { inProject } from "./contract";
+import { Settings, SettingsSection } from "./settings";
 import "./style.css";
 
 function route(subPath: string) {
@@ -32,7 +23,7 @@ function route(subPath: string) {
   const [view, id] = segments;
   const project = ["catalog", "project"].includes(view) ? id : undefined;
   const waiting = view === "waiting";
-  const scope = project ? view + "/" + encodeURIComponent(project) : waiting ? "waiting" : "";
+  const scope = project ? view + "/" + project : waiting ? "waiting" : "";
   const card = segments.slice(project ? 2 : waiting ? 1 : 0);
   return {
     scope,
@@ -58,7 +49,7 @@ function Sidebar({ subPath }: PluginNavPanelProps) {
         { path: "", label: "Все проекты", count: changes.length },
         { path: "waiting", label: "Ждут меня", count: changes.filter(waiting).length },
         ...projects.map((p) => ({
-          path: (p.catalogProject ? "catalog/" : "project/") + encodeURIComponent(p.id),
+          path: (p.catalogProject ? "catalog/" : "project/") + p.id,
           label: p.name,
           count: changes.filter((c) =>
             p.catalogProject ? c.workflow.catalogProject === p.catalogProject : inProject(c, p.id),
@@ -82,7 +73,15 @@ function LinkedChange({ threadId }: { threadId: string }) {
   if (state.isLoading || status === "loading") return <Notice loading />;
   if (!thread || !state.data) return <p>Карточка изменения недоступна.</p>;
   return (
-    <Details change={{ threadId, projectId: thread.projectId, title: thread.title, workflow: state.data }} />
+    <Details
+      change={{
+        threadId,
+        projectId: thread.projectId,
+        title: thread.title,
+        archivedAt: thread.archivedAt,
+        workflow: state.data,
+      }}
+    />
   );
 }
 
@@ -134,7 +133,7 @@ function Pult({ subPath }: PluginNavPanelProps) {
               </button>
               <button
                 className="fs-primary"
-                onClick={() => open(filter.project ? "new/" + encodeURIComponent(filter.project) : "new")}
+                onClick={() => open(filter.project ? "new/" + filter.project : "new")}
               >
                 + Новое
               </button>
@@ -169,7 +168,7 @@ function Pult({ subPath }: PluginNavPanelProps) {
                           c.projectId}
                       </small>
                       <b>
-                        <ChangeTitle threadId={c.threadId} title={c.title} change={c.workflow.change} />
+                        <ChangeTitle {...c} change={c.workflow.change} />
                       </b>
                       <span>
                         {names[c.workflow.stage]} · ↻{c.workflow.round}
@@ -260,5 +259,5 @@ export default definePluginApp((app) => {
     title: "Изменение FSDE",
     banner: { useVisible: useContextVisible, summary: ThreadContext },
   });
-  app.slots.settingsSection({ id: "config", title: "Настройки Пульта", component: Settings });
+  app.slots.settingsSection({ id: "config", title: "Настройки Пульта", component: SettingsSection });
 });

@@ -324,7 +324,7 @@ export function Details({ change }: { change: Change }) {
       <header>
         <div>
           <h2>
-            <ChangeTitle threadId={change.threadId} title={change.title} change={change.workflow.change} />
+            <ChangeTitle {...change} change={change.workflow.change} />
           </h2>
           <small>
             {statusNames[change.workflow.status]} · раунд {change.workflow.round}

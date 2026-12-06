@@ -48,7 +48,7 @@ function catalogRef(
   return {
     role,
     path: source?.path ?? ref.path,
-    hostId: source?.hostId ?? hostId,
+    hostId: project ? source?.hostId : hostId,
     ...(project && { projectId: project.id }),
     ...((ref.name || project?.name) && { name: ref.name || project?.name }),
   };
@@ -84,6 +84,7 @@ export async function listProjects(
     includeFiles: true,
     includeDirectories: false,
     query: "INDEX.md",
+    limit: 1000,
   });
   if (truncated) throw new Error("BB вернул неполный список INDEX.md в Projects.");
   const choices: ProjectChoice[] = [];
@@ -91,10 +92,11 @@ export async function listProjects(
     const match = /^([^/\\]+)\/INDEX\.md$/.exec(path.replaceAll("\\", "/"));
     if (!match || match[1] === ".." || match[1] === ".") continue;
     const slug = match[1];
+    const indexPath = root + "/" + slug + "/INDEX.md";
     const file = await sdk.files.read({
       hostId: source.hostId,
       rootPath: root,
-      path: root + "/" + slug + "/INDEX.md",
+      path: indexPath,
     });
     const front = /^\uFEFF?---[^\S\r\n]*\r?\n([\s\S]*?)^---[^\S\r\n]*\r?$/m;
     const block = file.content.match(front);
@@ -110,18 +112,18 @@ export async function listProjects(
       if (workspace) repos.push(workspace);
       if (!repos.length) continue;
       const target = workspace?.projectId ? workspace : repos.find((r) => r.projectId);
+      const targetProject = projects.find((project) => project.id === target?.projectId);
+      const hasDefaultSource = targetProject?.sources.some((s) => s.isDefault);
       choices.push({
         id: slug,
         catalogProject: slug,
         name: data.name ?? slug,
         repos,
-        hostId: target?.hostId ?? source.hostId,
+        hostId: target ? (hasDefaultSource ? target.hostId : undefined) : source.hostId,
         ...(target?.projectId && { projectId: target.projectId }),
       });
     } catch (error) {
-      throw new Error(
-        "Projects/" + slug + "/INDEX.md: " + (error instanceof Error ? error.message : String(error)),
-      );
+      throw new Error(indexPath + ": " + (error instanceof Error ? error.message : String(error)));
     }
   }
   return choices;

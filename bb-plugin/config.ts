@@ -16,7 +16,7 @@ const document = z.object({
       checks: variants.nullish(),
       review: variants.pick({ standard: true }).nullish(),
       spike: variants.nullish(),
-      cross_provider_review: z.boolean().optional(),
+      cross_provider_review: z.boolean().nullish(),
     })
     .nullish(),
   rules: entries,
@@ -29,6 +29,10 @@ export async function projectSource(sdk: PluginBbSdk, projectId: string) {
   return primary;
 }
 
+function withoutTrailingSlash(path: string) {
+  return path.replace(/[\\/]+$/, "");
+}
+
 async function readLayer(
   sdk: PluginBbSdk,
   source: "user" | "workspace" | "project",
@@ -36,7 +40,7 @@ async function readLayer(
   rootPath: string,
   relative: string,
 ) {
-  const path = rootPath.replace(/[\\/]$/, "") + "/" + relative;
+  const path = withoutTrailingSlash(rootPath) + "/" + relative;
   const result: z.infer<typeof layer> = { source, path, present: false, models: {}, rules: [] };
   let content;
   try {
@@ -56,7 +60,7 @@ async function readLayer(
     if (values?.length) result.models[key] = values;
   }
   result.present = true;
-  if (parsed.models?.cross_provider_review !== undefined)
+  if (parsed.models?.cross_provider_review != null)
     result.cross_provider_review = parsed.models.cross_provider_review;
   result.rules = parsed.rules ?? [];
   return result;
@@ -89,7 +93,10 @@ export async function resolveConfig(
   layers.push(await readLayer(sdk, "user", primary.hostId, home.directory, ".config/fsde/dev-workflow.yaml"));
   if (workspace) {
     const source = await location(sdk, workspace);
-    if (source.hostId !== primary.hostId || source.path !== primary.path)
+    if (
+      source.hostId !== primary.hostId ||
+      withoutTrailingSlash(source.path) !== withoutTrailingSlash(primary.path)
+    )
       layers.push(await readLayer(sdk, "workspace", source.hostId, source.path, ".fsde/dev-workflow.yaml"));
   }
   layers.push(await readLayer(sdk, "project", primary.hostId, primary.path, ".fsde/dev-workflow.yaml"));

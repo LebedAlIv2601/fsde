@@ -1,7 +1,26 @@
 import { useRpc } from "@get-bb/plugin-sdk/app";
 import { z } from "zod";
 import { rpcContract } from "./contract";
-import { Notice, useAction, useQuery } from "./ui";
+import { Notice, useAction, usePanel, useQuery } from "./ui";
+
+function YamlPaths() {
+  return (
+    <p>
+      Пользовательские настройки — <code>~/.config/fsde/dev-workflow.yaml</code>. Workspace и проект —{" "}
+      <code>.fsde/dev-workflow.yaml</code> в корне каждого.
+    </p>
+  );
+}
+
+export function SettingsSection() {
+  const open = usePanel();
+  return (
+    <section className="fs fs-settings">
+      <button onClick={() => open("settings")}>Открыть настройки в Пульте</button>
+      <YamlPaths />
+    </section>
+  );
+}
 
 export function Settings() {
   const result = useQuery("getSettings", {});
@@ -109,10 +128,7 @@ export function Settings() {
         ))}
       </fieldset>
       <Notice error={action.error || result.error} />
-      <p>
-        Пользовательские настройки — <code>~/.config/fsde/dev-workflow.yaml</code>. Workspace и проект —{" "}
-        <code>.fsde/dev-workflow.yaml</code> в корне каждого.
-      </p>
+      <YamlPaths />
     </section>
   );
 }

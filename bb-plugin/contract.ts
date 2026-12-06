@@ -16,9 +16,14 @@ export const changeRow = z.object({
   threadId: id,
   projectId: id,
   title: z.string().nullish(),
+  archivedAt: z.number().nullish(),
   workflow: metadata,
 });
 export type Change = z.infer<typeof changeRow>;
+export function inProject(change: Change, projectId: string) {
+  const { repos } = change.workflow;
+  return repos.length ? repos.some((repo) => repo.projectId === projectId) : change.projectId === projectId;
+}
 export const source = z.enum(["default", "user", "workspace", "project", "override"]);
 export const layer = z.object({
   source,

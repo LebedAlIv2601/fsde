@@ -22,23 +22,23 @@ export const statusNames = {
   rework: "Доработка",
   done: "Завершено",
 };
-export function ChangeTitle({
-  threadId,
-  title,
-  change,
-}: {
-  threadId: string;
-  title?: string | null;
-  change?: string;
-}) {
+type TitleProps = Pick<Change, "threadId" | "title" | "archivedAt"> & { change?: string };
+
+function LiveTitle({ threadId, title, fallback }: Pick<Change, "threadId" | "title"> & { fallback: string }) {
   const { thread } = experimental_useThread(threadId);
-  return <>{(thread ? thread.title : title) || change || "Новое изменение"}</>;
+  return (thread ? thread.title : title) || fallback;
+}
+
+export function ChangeTitle({ threadId, title, archivedAt, change }: TitleProps) {
+  const fallback = change || "Новое изменение";
+  return archivedAt != null ? (
+    title || fallback
+  ) : (
+    <LiveTitle threadId={threadId} title={title} fallback={fallback} />
+  );
 }
 export function waiting({ workflow }: Change) {
   return workflow.status === "waiting_user" || workflow.status === "rework";
-}
-export function inProject(change: Change, id: string) {
-  return change.projectId === id || change.workflow.repos.some((repo) => repo.projectId === id);
 }
 export const columns: { name: string; stages: Stage[] }[] = [
   { name: "Подготовка", stages: ["context", "intent", "requirements", "architecture"] },

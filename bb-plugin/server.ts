@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { configScope, rpcContract, preferences, workspaceMap, type Change } from "./contract";
+import { configScope, inProject, rpcContract, preferences, workspaceMap, type Change } from "./contract";
 import { resolveConfig, projectSource } from "./config";
 import { archiveSnapshot, stageFileDiff, stageFiles, toggleFileViewed } from "./git";
 import { applyUpdate, initial, metadata, update, type Workflow } from "./workflow";
@@ -135,18 +135,14 @@ export default function plugin(bb: BbPluginApi) {
         for (const thread of threads) {
           const parsed = metadata.safeParse(namespaces.get(thread.id));
           if (!parsed.success || (catalogProject && parsed.data.catalogProject !== catalogProject)) continue;
-          if (
-            !projectId ||
-            thread.projectId === projectId ||
-            parsed.data.repos.some((repo) => repo.projectId === projectId)
-          ) {
-            changes.push({
-              threadId: thread.id,
-              projectId: thread.projectId,
-              title: thread.title ?? null,
-              workflow: parsed.data,
-            });
-          }
+          const change: Change = {
+            threadId: thread.id,
+            projectId: thread.projectId,
+            title: thread.title ?? null,
+            archivedAt: thread.archivedAt,
+            workflow: parsed.data,
+          };
+          if (!projectId || inProject(change, projectId)) changes.push(change);
         }
         if (page.length < limit) break;
       }
@@ -228,6 +224,8 @@ export default function plugin(bb: BbPluginApi) {
       const launchId = prefs.orchestratorProjectId || target.projectId;
       if (!launchId)
         throw new Error("Выберите проект-оркестратор в настройках или зарегистрируйте проект в BB.");
+      if (!prefs.orchestratorProjectId && !target.hostId)
+        throw new Error("У проекта нет основного каталога на хосте BB.");
       const repos = target.repos;
       const branchRepo =
         (target.catalogProject && repos.find((r) => r.role === "workspace" && r.projectId)) ||
@@ -343,7 +341,6 @@ export default function plugin(bb: BbPluginApi) {
     execute: (input, ctx) =>
       edit(ctx.threadId, async () => {
         const raw = await read(ctx.threadId);
-        if (!Object.keys(raw).length && !input.change) throw new Error("Укажите название изменения.");
         const state = Object.keys(raw).length
           ? metadata.parse(raw)
           : initial(input.change, [{ projectId: ctx.projectId, role: "primary" }], Date.now());
