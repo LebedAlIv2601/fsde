@@ -1,0 +1,253 @@
+.fs {
+  color: var(--foreground);
+  font-size: 13px;
+}
+.fs-main {
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px;
+}
+.fs h1,
+.fs h2,
+.fs b {
+  font-weight: 600;
+}
+.fs h1 {
+  font-size: 20px;
+}
+.fs h2 {
+  font-size: 16px;
+}
+.fs header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.65rem;
+}
+.fs small {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.fs button {
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 0.35rem 0.55rem;
+}
+.fs button:hover,
+.fs summary:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.fs button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.fs button[aria-pressed="true"] {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--ring);
+}
+.fs button.fs-primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.fs-board {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(150px, 1fr));
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+.fs-board section {
+  min-height: 145px;
+  padding: 9px;
+  background: var(--muted);
+  border-radius: 8px;
+}
+.fs-board h2 {
+  font-size: 13px;
+}
+.fs-board .fs-card,
+.fs-file {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  gap: 3px;
+  margin-bottom: 0.4rem;
+  overflow-wrap: anywhere;
+}
+.fs-board .fs-card {
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+.fs .fs-attention {
+  color: var(--primary);
+  font-weight: 600;
+}
+.fs-side,
+.fs-stages nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+}
+.fs-side button,
+.fs-stages nav button {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+.fs-side-system {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.fs-side-system button {
+  padding-block: 0.25rem;
+  font-size: 12px;
+}
+.fs-side h2 {
+  margin: 0.45rem 0.55rem 0.15rem;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.fs-project-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.fs-project-links li {
+  min-width: 0;
+}
+.fs-project-links button,
+.fs-project-links li > span {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.fs-project-links button {
+  color: var(--primary);
+}
+.fs-project-links code {
+  font-family: var(--font-mono, monospace);
+}
+.fs-detail {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.fs-tabs,
+.fs-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  overflow-x: auto;
+  margin-bottom: 0.7rem;
+}
+.fs-stepper {
+  margin: 0;
+  padding: 2px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+.fs-stepper [aria-current="step"] {
+  color: var(--foreground);
+  font-weight: 700;
+}
+.fs-context {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fs-stages,
+.fs-files {
+  display: grid;
+  gap: 0.8rem;
+  align-items: start;
+}
+.fs-stages {
+  grid-template-columns: minmax(120px, 175px) minmax(0, 1fr);
+}
+.fs-files {
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr);
+}
+.fs-patch {
+  overflow: auto;
+}
+.fs form {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 58rem;
+  margin: 0.75rem 0;
+}
+.fs label {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0.3rem 0;
+}
+.fs select,
+.fs input:not([type="checkbox"]),
+.fs textarea {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--background);
+  padding: 0.35rem 0.5rem;
+}
+.fs .fs-patch label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.fs table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+}
+.fs th,
+.fs td {
+  padding: 0.4rem;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.fs details {
+  padding: 0.4rem 0;
+}
+.fs summary {
+  cursor: pointer;
+}
+.fs pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .fs-files,
+  .fs-stages {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fs-stages nav {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+}
+.fs-model-profile {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin: .4rem 0;
+}
+.fs-model-profile strong { min-width: 10rem; }
+.fs-settings fieldset { display: grid; gap: .65rem; max-width: 52rem; }
