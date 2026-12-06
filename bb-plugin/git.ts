@@ -48,50 +48,50 @@ async function commitFiles(sdk: PluginBbSdk, ref: Ref) {
   });
   if (result.outcome !== "available")
     throw new Error(result.outcome === "unavailable" ? result.failure.message : result.message);
-  if (result.truncated) throw new Error("Git вернул неполный список файлов коммита " + ref.sha);
-  const repoError = result.repos.find((repo) => repo.error !== null)?.error;
-  if (repoError) throw new Error(repoError);
-  return result.files;
+  const repoError = result.repos[0]?.error;
+  if (
+    !result.files.length &&
+    !result.truncated &&
+    repoError &&
+    result.repos.every((repo) => repo.error !== null)
+  )
+    throw new Error(repoError);
+  return result;
 }
 
 export async function stageFiles(sdk: PluginBbSdk, workflow: Workflow, stage: Stage): Promise<StageFile[]> {
   const record = workflow.stages[stage];
   const snapshot = workflow.archivedFilesSnapshot?.find((row) => row.stage === stage);
   const files: StageFile[] = [];
-  for (const ref of record?.commits ?? []) {
-    let entries;
-    try {
-      entries = await commitFiles(sdk, ref);
-    } catch (error) {
-      if (!snapshot) throw error;
-      return [
-        ...snapshot.files.map((file) => ({ ...file, origin: "snapshot" as const })),
-        ...artifacts(record),
-      ];
-    }
-    const viewed = await sdk.plugins.callRpc({
-      pluginId: "bb--git",
-      method: "viewed",
-      input: target(ref),
-      outputSchema: z.object({ files: z.array(z.object({ path: z.string(), revision: z.string() })) }),
-    });
-    const revisions = new Map(viewed.files.map((file) => [file.path, file.revision]));
-    for (const entry of entries) {
-      files.push({
-        path: entry.path,
-        status: entry.changeKind,
-        additions: entry.additions,
-        deletions: entry.deletions,
-        revision: entry.revision,
-        viewed: revisions.get(entry.path) === entry.revision,
-        origin: "commit",
-        commit: ref,
+  try {
+    for (const ref of record?.commits ?? []) {
+      const result = await commitFiles(sdk, ref);
+      const viewed = await sdk.plugins.callRpc({
+        pluginId: "bb--git",
+        method: "viewed",
+        input: target(ref),
+        outputSchema: z.object({ files: z.array(z.object({ path: z.string(), revision: z.string() })) }),
       });
+      const revisions = new Map(viewed.files.map((file) => [file.path, file.revision]));
+      for (const entry of result.files) {
+        files.push({
+          path: entry.path,
+          status: entry.changeKind,
+          additions: entry.additions,
+          deletions: entry.deletions,
+          revision: entry.revision,
+          viewed: revisions.get(entry.path) === entry.revision,
+          origin: "commit",
+          commit: ref,
+          ...(result.truncated && { truncated: true as const }),
+        });
+      }
     }
+    if (!snapshot || record?.commits.length) return [...files, ...artifacts(record)];
+  } catch (error) {
+    if (!snapshot) throw error;
   }
-  if (!record?.commits.length && snapshot)
-    files.push(...snapshot.files.map((file) => ({ ...file, origin: "snapshot" as const })));
-  return [...files, ...artifacts(record)];
+  return [...snapshot.files.map((file) => ({ ...file, origin: "snapshot" as const })), ...artifacts(record)];
 }
 
 function artifacts(record: Workflow["stages"][Stage]): StageFile[] {
@@ -103,13 +103,24 @@ export async function archiveSnapshot(sdk: PluginBbSdk, workflow: Workflow) {
   for (const stage of stages) {
     const record = workflow.stages[stage];
     if (!record) continue;
-    const files = [];
+    const files = new Map<string, (typeof snapshot)[number]["files"][number]>();
+    const multipleEnvironments = new Set(record.commits.map((ref) => ref.environmentId)).size > 1;
+    let truncated = false;
     for (const ref of record.commits) {
-      for (const { path, changeKind, additions, deletions } of await commitFiles(sdk, ref)) {
-        files.push({ path, status: changeKind, additions, deletions });
+      const result = await commitFiles(sdk, ref);
+      truncated ||= result.truncated;
+      for (const { path, changeKind, additions, deletions } of result.files) {
+        // The same path in two worktrees can refer to different repository files.
+        files.set(JSON.stringify([ref.environmentId, path]), {
+          path,
+          status: changeKind,
+          additions,
+          deletions,
+          ...(multipleEnvironments && { environmentId: ref.environmentId }),
+        });
       }
     }
-    snapshot.push({ stage, files });
+    snapshot.push({ stage, files: [...files.values()], ...(truncated && { truncated: true }) });
   }
   return snapshot;
 }
@@ -119,7 +130,8 @@ export async function stageFileDiff(
   input: z.infer<typeof rpcContract.stageFileDiff.input>,
 ) {
   const revision =
-    input.revision ?? (await commitFiles(sdk, input)).find((file) => file.path === input.path)?.revision;
+    input.revision ??
+    (await commitFiles(sdk, input)).files.find((file) => file.path === input.path)?.revision;
   if (!revision) throw new Error("Файл отсутствует в коммите.");
   // Wire format of bb--git's gitPatchKey.
   const key = JSON.stringify([input.environmentId, target(input).target, false, input.path, revision]);

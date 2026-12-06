@@ -11,7 +11,8 @@ export function NewChange({
   projects: readonly PluginSidebarProject[];
   initialProject?: string;
 }) {
-  const [projectId, setProject] = useState(initialProject ?? projects[0]?.id ?? "");
+  const [selection, setProject] = useState(initialProject);
+  const projectId = projects.find((project) => project.id === selection)?.id ?? projects[0]?.id ?? "";
   return (
     <section>
       <h2>Новое изменение</h2>
@@ -104,11 +105,11 @@ function ChangeForm({
         Базовая ветка
         <select value={baseBranch} onChange={(e) => setBranch(e.target.value)}>
           <option value="">{branches.data?.defaultBranch ?? "Ветка по умолчанию"}</option>
-          {[...new Set([...(baseBranch ? [baseBranch] : []), ...(branches.data?.branches ?? [])])].map(
-            (b) => (
+          {[...new Set([...(baseBranch ? [baseBranch] : []), ...(branches.data?.branches ?? [])])]
+            .filter((branch) => branch !== branches.data?.defaultBranch)
+            .map((b) => (
               <option key={b}>{b}</option>
-            ),
-          )}
+            ))}
         </select>
       </label>
       <Notice error={branches.error} loading={branches.isLoading} />

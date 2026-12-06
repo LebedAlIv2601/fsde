@@ -32,12 +32,28 @@ export default function plugin(bb: BbPluginApi) {
     bb.rpc.experimental_invalidate(["changes", "thread:" + threadId]);
     bb.realtime.publish("workflow-changed", { threadId });
   }
-  async function save(threadId: string, state: Workflow, remove: string[] = []) {
-    const data = metadata.parse(JSON.parse(JSON.stringify(state)));
-    // SDK metadata accepts JSON values only (omit absent optional properties).
+  for (const event of ["thread.archived", "thread.unarchived", "thread.deleted"] as const) {
+    bb.events.on(event, ({ thread }) => changed(thread.id));
+  }
+  async function writeMetadata(threadId: string, data: Workflow, remove: string[] = []) {
     await sdk.threads.updatePluginMetadata({ threadId, set: data, remove });
     changed(threadId);
     return data;
+  }
+
+  function save(threadId: string, state: Workflow) {
+    const data = metadata.parse(JSON.parse(JSON.stringify(state)));
+    // Keep the newest history that fits alongside the authoritative stage records.
+    const history = data.events.slice(-128);
+    data.events = [];
+    let remaining = 256 * 1024 - Buffer.byteLength(JSON.stringify(data));
+    if (remaining < 0) throw new Error("Записи этапов превышают лимит BB в 256 КиБ.");
+    for (const { commits, artifactPaths, ...event } of history.reverse()) {
+      remaining -= Buffer.byteLength(JSON.stringify(event)) + Number(data.events.length > 0);
+      if (remaining < 0) break;
+      data.events.unshift(event);
+    }
+    return writeMetadata(threadId, data);
   }
 
   async function listChanges(projectId?: string) {
@@ -47,11 +63,13 @@ export default function plugin(bb: BbPluginApi) {
     for (const archived of [false, true]) {
       for (let offset = 0; ; offset += limit) {
         const page = await sdk.threads.list({ hasParent: false, archived, offset, limit });
+        if (!page.length) break;
         const threads = archived ? page.filter((thread) => (thread.archivedAt ?? 0) >= recent) : page;
-        if (!threads.length) break;
-        const batch = await sdk.threads.experimental_listPluginMetadata({
-          threadIds: threads.map((t) => t.id),
-        });
+        const batch = threads.length
+          ? await sdk.threads.experimental_listPluginMetadata({
+              threadIds: threads.map((t) => t.id),
+            })
+          : { threads: [] };
         const namespaces = new Map(batch.threads.map((row) => [row.threadId, row.metadata]));
         for (const thread of threads) {
           const parsed = metadata.safeParse(namespaces.get(thread.id));
@@ -64,7 +82,7 @@ export default function plugin(bb: BbPluginApi) {
             changes.push({ threadId: thread.id, projectId: thread.projectId, workflow: parsed.data });
           }
         }
-        if (threads.length < limit) break;
+        if (page.length < limit) break;
       }
     }
     return changes;
@@ -91,10 +109,10 @@ export default function plugin(bb: BbPluginApi) {
         order: "desc",
         limit: "1",
       });
-      return {
-        model: switchEvent?.type === "provider/modelFallback" ? switchEvent.data.fallbackModel : model,
-        reasoningLevel,
-      };
+      const recorded = (
+        switchEvent?.type === "provider/modelFallback" ? switchEvent.data.fallbackModel : model
+      ).trim();
+      return recorded ? { model: recorded, reasoningLevel } : null;
     },
     listChanges: (input) => listChanges(input.projectId),
     threadWorkflow: async ({ threadId }) => metadata.safeParse(await read(threadId)).data ?? null,
@@ -162,7 +180,12 @@ export default function plugin(bb: BbPluginApi) {
         const now = Date.now();
         applyUpdate(state, { stage: "acceptance", stageStatus: "done", note: decision.note }, now);
         state.events[state.events.length - 1].kind = "acceptance";
-        state.acceptance = { ...decision, decidedAt: now };
+        const accepted = {
+          outcome: decision.outcome,
+          note: decision.note,
+          ...(decision.outcome !== "full" && { targetStage: next }),
+        };
+        state.acceptance = { ...accepted, decidedAt: now };
         applyUpdate(
           state,
           {
@@ -174,7 +197,7 @@ export default function plugin(bb: BbPluginApi) {
           now,
         );
         const message =
-          "Решение пользователя по приёмке FSDE: " + JSON.stringify(decision) + ". Следующий этап: " + next;
+          "Решение пользователя по приёмке FSDE: " + JSON.stringify(accepted) + ". Следующий этап: " + next;
         // The resumed orchestrator must see the decision on its first read.
         const saved = await save(threadId, state);
         try {
@@ -184,7 +207,11 @@ export default function plugin(bb: BbPluginApi) {
             input: [{ type: "text", text: message, mentions: [] }],
           });
         } catch (error) {
-          await save(threadId, previous, previous.acceptance ? [] : ["acceptance"]);
+          try {
+            await writeMetadata(threadId, previous, previous.acceptance ? [] : ["acceptance"]);
+          } catch (rollbackError) {
+            bb.log.error("Ошибка отката приёмки " + threadId + ": " + String(rollbackError));
+          }
           throw error;
         }
         return saved;
@@ -235,8 +262,12 @@ export default function plugin(bb: BbPluginApi) {
       }),
   });
   bb.agents.configure((context) => {
-    if (context.thread.parentThreadId !== null) return { tools: [], skills: [] };
+    if (context.thread.parentThreadId !== null || context.origin?.pluginId === "side-chat")
+      return { tools: [], skills: [] };
     const workflow = metadata.safeParse(context.pluginMetadata).data;
+    const overrides = workflow?.overrides;
+    const hasOverrides =
+      overrides?.cross_provider_review !== undefined || Object.keys(overrides?.models ?? {}).length > 0;
     const instructions =
       "Для изменения FSDE получи план моделей и правила через fsde_workflow_get с projectId. Фиксируй этапы, дочерние треды, SHA с environmentId и ранние artifactPaths через fsde_workflow_update. Перед удалением worktree сохрани fsde_workflow_archive_snapshot.";
     return {
@@ -244,9 +275,7 @@ export default function plugin(bb: BbPluginApi) {
       skills: ["fsde-bb-plugin"],
       instructions:
         instructions +
-        (workflow?.overrides
-          ? "\nСтартовые переопределения (данные JSON): " + JSON.stringify(workflow.overrides)
-          : ""),
+        (hasOverrides ? "\nСтартовые переопределения (данные JSON): " + JSON.stringify(overrides) : ""),
     };
   });
 }

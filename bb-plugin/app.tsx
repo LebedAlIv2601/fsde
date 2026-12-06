@@ -12,7 +12,13 @@ import { stages } from "./workflow";
 import "./style.css";
 
 function route(subPath: string) {
-  const segments = subPath.split("/").map(decodeURIComponent);
+  let segments: string[];
+  try {
+    segments = subPath.split("/").map(decodeURIComponent);
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+    segments = [];
+  }
   const [view, id] = segments;
   const project = view === "project" ? id : undefined;
   const waiting = view === "waiting";
@@ -78,6 +84,7 @@ function Pult({ subPath }: PluginNavPanelProps) {
         <>
           <button onClick={() => open("")}>← К доске</button>
           <NewChange
+            key={filter.initialProject ?? ""}
             projects={projects.filter((p) => !p.isPersonal)}
             initialProject={filter.initialProject}
           />

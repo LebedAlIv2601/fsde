@@ -10,12 +10,12 @@ export const layer = z.object({
   present: z.boolean(),
   models,
   cross_provider_review: z.boolean().optional(),
-  rules: z.array(z.string()),
+  rules: z.array(id),
 });
 export const config = z.object({
   models,
   cross_provider_review: z.boolean().nullable(),
-  rules: z.array(z.string()),
+  rules: z.array(id),
   sources: z.record(z.string(), source),
   layers: z.array(layer),
 });
@@ -25,6 +25,7 @@ export const file = fileStats.extend({
   commit: commit.optional(),
   revision: id.optional(),
   viewed: z.boolean().optional(),
+  truncated: z.literal(true).optional(),
 });
 export type StageFile = z.infer<typeof file>;
 const target = commit.pick({ sha: true, environmentId: true }).extend({ path: filePath });

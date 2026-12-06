@@ -71,6 +71,7 @@ export const decision = z.object({
   targetStage: stage.optional(),
 });
 export const fileStats = z.object({
+  environmentId: id.optional(),
   path: filePath,
   status: id,
   additions: z.number().optional(),
@@ -87,7 +88,9 @@ export const metadata = z.object({
   stages: z.partialRecord(stage, record),
   events: z.array(event),
   acceptance: decision.extend({ decidedAt: z.number() }).optional(),
-  archivedFilesSnapshot: z.array(z.object({ stage, files: z.array(fileStats) })).optional(),
+  archivedFilesSnapshot: z
+    .array(z.object({ stage, files: z.array(fileStats), truncated: z.literal(true).optional() }))
+    .optional(),
 });
 export type Workflow = z.infer<typeof metadata>;
 
@@ -157,8 +160,6 @@ export function applyUpdate(state: Workflow, input: z.infer<typeof update>, now:
     kind,
     round: state.round,
     childThreadId: input.childThreadId,
-    commits: input.commits,
-    artifactPaths: input.artifactPaths,
     note: input.note,
   });
 }

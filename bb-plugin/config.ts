@@ -1,24 +1,25 @@
-import type { PluginBbSdk } from "@get-bb/plugin-sdk";
+import { experimental_BbHttpError, type PluginBbSdk } from "@get-bb/plugin-sdk";
 import { parse } from "yaml";
 import { z } from "zod";
 import { configScope, type Config, layer } from "./contract";
 import { profiles, type Workflow } from "./workflow";
 
-const variants = z.object({
-  standard: z.array(z.string()).optional(),
-  complex: z.array(z.string()).optional(),
-});
+const entries = z
+  .array(z.string().trim())
+  .transform((values) => values.filter(Boolean))
+  .nullish();
+const variants = z.object({ standard: entries, complex: entries });
 const document = z.object({
   models: z
     .object({
-      implement: variants.optional(),
-      checks: variants.optional(),
-      review: variants.optional(),
-      spike: variants.optional(),
+      implement: variants.nullish(),
+      checks: variants.nullish(),
+      review: variants.pick({ standard: true }).nullish(),
+      spike: variants.nullish(),
       cross_provider_review: z.boolean().optional(),
     })
-    .optional(),
-  rules: z.array(z.string()).optional(),
+    .nullish(),
+  rules: entries,
 });
 
 export async function projectSource(sdk: PluginBbSdk, projectId: string) {
@@ -41,7 +42,7 @@ async function readLayer(
   try {
     content = await sdk.files.read({ hostId, rootPath, path });
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return result;
+    if (error instanceof experimental_BbHttpError && error.code === "ENOENT") return result;
     throw error;
   }
   if (content.contentEncoding !== "utf8") throw new Error("Ожидался текстовый YAML: " + path);
@@ -51,7 +52,7 @@ async function readLayer(
       "implement" | "checks" | "review" | "spike",
       "standard" | "complex",
     ];
-    const values = parsed.models?.[role]?.[size];
+    const values = role === "review" ? parsed.models?.review?.standard : parsed.models?.[role]?.[size];
     if (values) result.models[key] = values;
   }
   result.present = true;

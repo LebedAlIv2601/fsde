@@ -69,6 +69,10 @@ function Files({ change, stage }: { change: Change; stage: Stage }) {
     <div className="fs-files">
       <div>
         <Notice error={files.error} loading={files.isLoading} />
+        {(files.data?.some((file) => file.truncated) ||
+          change.workflow.archivedFilesSnapshot?.find((row) => row.stage === stage)?.truncated) && (
+          <p>Git вернул часть списка файлов этапа.</p>
+        )}
         {files.data?.length === 0 && <p>Файлы этапа пока не зафиксированы.</p>}
         {files.data?.map((file, i) => (
           <button
@@ -80,14 +84,20 @@ function Files({ change, stage }: { change: Change; stage: Stage }) {
             <small>
               {kind[file.status] ?? file.status} ·{" "}
               {file.commit?.sha.slice(0, 8) ?? (file.origin === "snapshot" ? "Снимок" : "Путь")}
+              {file.environmentId && " · " + file.environmentId}
             </small>
             <span>
               {file.viewed && "✓ "}
               {file.path}
             </span>
-            {file.additions !== undefined && (
+            {(file.additions !== undefined || file.deletions !== undefined) && (
               <small>
-                +{file.additions} / −{file.deletions}
+                {[
+                  file.additions !== undefined && "+" + file.additions,
+                  file.deletions !== undefined && "−" + file.deletions,
+                ]
+                  .filter(Boolean)
+                  .join(" / ")}
               </small>
             )}
           </button>
@@ -95,7 +105,7 @@ function Files({ change, stage }: { change: Change; stage: Stage }) {
       </div>
       {selected &&
         (selected.commit ? (
-          <CommitDiff file={selected} />
+          <CommitDiff key={selection} file={selected} />
         ) : (
           <p>
             {selected.path} ·{" "}
@@ -140,11 +150,10 @@ function StageDetails({ change }: { change: Change }) {
 function ActualModel({ childId, planned }: { childId: string; planned: string[] }) {
   const { thread, status } = experimental_useThread(childId);
   const rpc = useRpc<typeof rpcContract>();
-  const [actual, setActual] = useState<{ value?: string; error?: string }>({});
-  const updatedAt = thread?.updatedAt;
+  const [actual, setActual] = useState<{ value?: string; error?: string } | null>(null);
+  const runStatus = thread?.status;
   useEffect(() => {
     let current = true;
-    setActual({});
     if (status === "ready") {
       rpc.call("recordedModel", { threadId: childId }).then(
         (options) => {
@@ -161,12 +170,12 @@ function ActualModel({ childId, planned }: { childId: string; planned: string[] 
     return () => {
       current = false;
     };
-  }, [rpc, childId, status, updatedAt]);
+  }, [rpc, childId, status, runStatus]);
   if (!thread) return <>{status === "loading" ? "Загрузка…" : "Тред недоступен"}</>;
   return (
     <>
-      {thread.providerId} · {actual.error || actual.value || "Модель не зафиксирована"}
-      {actual.value && planned.length > 0 && (
+      {thread.providerId} · {actual ? actual.error || actual.value || "Модель не зафиксирована" : "Загрузка…"}
+      {actual?.value && planned.length > 0 && (
         <small>{planned.includes(actual.value) ? " · по плану" : " · вне плана"}</small>
       )}
     </>
@@ -229,6 +238,7 @@ function Acceptance({ change }: { change: Change }) {
   const [targetStage, setStage] = useState<Stage>("implementation");
   const [note, setNote] = useState("");
   const last = change.workflow.acceptance;
+  const canAccept = change.workflow.stage === "acceptance" && change.workflow.status !== "done";
   return (
     <section>
       {last && (
@@ -236,7 +246,7 @@ function Acceptance({ change }: { change: Change }) {
           Решение · {outcomeNames[last.outcome]} · {new Date(last.decidedAt).toLocaleString()} {last.note}
         </p>
       )}
-      {change.workflow.stage === "acceptance" && (
+      {canAccept && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -284,7 +294,7 @@ function Acceptance({ change }: { change: Change }) {
           </button>
         </form>
       )}
-      {!last && change.workflow.stage !== "acceptance" && <p>Решение можно принять на этапе приёмки.</p>}
+      {!last && !canAccept && <p>Решение можно принять на этапе приёмки.</p>}
     </section>
   );
 }
