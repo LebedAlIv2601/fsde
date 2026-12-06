@@ -7,16 +7,23 @@ const SHA_A = "aaaa1111";
 const SHA_B = "bbbb2222";
 
 describe("fsde_workflow_update", () => {
-  test("Первое обновление обычного корневого треда без change отклоняется и ничего не пишет", async () => {
+  test("Первое обновление обычного корневого треда без change создаёт изменение без названия", async () => {
     // Given
     const world = await createWorld();
 
     // When
-    const call = world.tool("fsde_workflow_update", { stage: "intent" });
+    const result = await world.tool("fsde_workflow_update", { stage: "context" }, { projectId: "p2" });
 
     // Then
-    await expect(call).rejects.toThrow("Укажите название изменения");
-    expect(world.metadata.has("root")).toBe(false);
+    const stored = world.stored("root")!;
+    expect(metadata.safeParse(stored).success).toBe(true);
+    expect(result).toEqual(stored);
+    expect(stored).not.toHaveProperty("change");
+    expect(stored).toMatchObject({
+      stage: "context",
+      status: "active",
+      repos: [{ projectId: "p2", role: "primary" }],
+    });
   });
 
   test("Первое обновление с change создаёт валидное состояние с primary-проектом треда", async () => {

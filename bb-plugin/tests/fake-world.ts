@@ -18,7 +18,7 @@ export type CommitFile = {
   deletions: number;
 };
 type Thread = { id: string; projectId: string; archivedAt?: number; title?: string };
-export type Project = { name: string; hostId: string; path: string };
+export type Project = { name: string; hostId: string; path: string; isDefault?: boolean };
 
 // Inputs of bb--git as reported by `bb plugin rpc inspect bb--git` (strict, like the real contract).
 const sha = z.string().regex(/^[0-9a-f]{4,40}$/);
@@ -123,7 +123,7 @@ export async function createWorld(options: { settings?: Record<string, string | 
   const projectResponse = (id: string, project: Project) => ({
     id,
     name: project.name,
-    sources: [{ hostId: project.hostId, path: project.path, isDefault: true }],
+    sources: [{ hostId: project.hostId, path: project.path, isDefault: project.isDefault ?? true }],
   });
   stub("projects.get", async ({ projectId }: { projectId: string }) => {
     const project = projects.get(projectId);

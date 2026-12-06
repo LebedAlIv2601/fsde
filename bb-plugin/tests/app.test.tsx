@@ -932,6 +932,24 @@ describe("Экран настроек Пульта", () => {
   const saves = (slot: RenderedSlot) =>
     slot.inspection.rpcCalls.filter((c) => c.method === "saveSettings").map((c) => c.input);
 
+  test("Раздел в настройках BB — ссылка в Пульт и справка по YAML без дубля полей", async () => {
+    // When
+    const slot = renderSlot(app.settingsSections[0]!, {} as never, {
+      rpc: { getSettings: () => settingsData() },
+    });
+
+    // Then
+    expect(slot.getByText("~/.config/fsde/dev-workflow.yaml")).toBeTruthy();
+    expect(slot.queryAllByRole("combobox")).toEqual([]);
+    expect(slot.queryAllByRole("checkbox")).toEqual([]);
+    fireEvent.click(slot.getByRole("button", { name: "Открыть настройки в Пульте" }));
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toPluginPanel", path: "pult", options: { subPath: "settings" } },
+    ]);
+    await settle();
+    expect(slot.inspection.rpcCalls).toEqual([]);
+  });
+
   test("Маршрут settings открывает настройки без запроса проектов и изменений", async () => {
     const slot = renderSlot(
       { component: Pult },
@@ -961,10 +979,13 @@ describe("Экран настроек Пульта", () => {
 
   test("Режим bb: оркестратор, workspace проекта и флаги сохраняются точечными патчами", async () => {
     // Given
-    const settingsSection = app.settingsSections[0]!;
-    const slot = renderSlot(settingsSection, {} as never, {
-      rpc: { getSettings: () => settingsData(), saveSettings: () => ({ ok: true }) },
-    });
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "settings" },
+      {
+        rpc: { getSettings: () => settingsData(), saveSettings: () => ({ ok: true }) },
+      },
+    );
     const orchestrator = await slot.findByRole("combobox", { name: /^Проект оркестратора/ });
 
     // When
@@ -992,12 +1013,16 @@ describe("Экран настроек Пульта", () => {
 
   test("Режим каталога: выбор проекта каталога вместо таблицы workspace", async () => {
     // Given
-    const slot = renderSlot(app.settingsSections[0]!, {} as never, {
-      rpc: {
-        getSettings: () => settingsData({ projectDiscoveryMode: "catalog", catalogProjectId: "ws" }),
-        saveSettings: () => ({ ok: true }),
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "settings" },
+      {
+        rpc: {
+          getSettings: () => settingsData({ projectDiscoveryMode: "catalog", catalogProjectId: "ws" }),
+          saveSettings: () => ({ ok: true }),
+        },
       },
-    });
+    );
     const catalog = (await slot.findByRole("combobox", { name: /^Проект каталога/ })) as HTMLSelectElement;
 
     // When
@@ -1016,17 +1041,158 @@ describe("Экран настроек Пульта", () => {
   });
 
   test("Ошибка сохранения показывается пользователю", async () => {
-    const slot = renderSlot(app.settingsSections[0]!, {} as never, {
-      rpc: {
-        getSettings: () => settingsData(),
-        saveSettings: () => {
-          throw new Error("Выберите отдельный workspace.");
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "settings" },
+      {
+        rpc: {
+          getSettings: () => settingsData(),
+          saveSettings: () => {
+            throw new Error("Выберите отдельный workspace.");
+          },
         },
       },
-    });
+    );
     fireEvent.change(await slot.findByRole("combobox", { name: "Workspace для Beta" }), {
       target: { value: "ws" },
     });
     expect(await slot.findByText("Выберите отдельный workspace.")).toBeTruthy();
+  });
+});
+
+describe("Регрессии ревью: навигация, фильтр оркестратора, модель без reasoning", () => {
+  const slug = "Мой проект";
+  const encoded = encodeURIComponent(slug);
+  const spaced = [{ ...catalogChoices[0], id: slug, catalogProject: slug, name: "Мой проект" }];
+  const nav = (subPath: string) => ({ method: "toPluginPanel", path: "pult", options: { subPath } });
+
+  test("Slug каталога с пробелом и кириллицей: переходы отдают сырые сегменты, без двойного кодирования", async () => {
+    // Given: BB hands the panel a percent-encoded subPath and encodes toPluginPanel segments itself.
+    const card = { ...change("t1", "ws", { catalogProject: slug }), title: "Карточка" };
+    const sidebar = renderSlot(
+      { component: panel.experimental_sidebar! },
+      { subPath: "catalog/" + encoded },
+      {
+        rpc: { listProjects: () => spaced, listChanges: () => [card] },
+      },
+    );
+    const board = renderSlot(
+      { component: Pult },
+      { subPath: "catalog/" + encoded },
+      {
+        rpc: { listProjects: () => spaced, listChanges: () => [card] },
+      },
+    );
+
+    // When
+    const item = await sidebar.findByRole("button", { name: /^Мой проект/ });
+    fireEvent.click(item);
+    fireEvent.click(await board.findByRole("button", { name: /Карточка/ }));
+    fireEvent.click(board.getByRole("button", { name: "+ Новое" }));
+
+    // Then
+    expect(item.getAttribute("aria-pressed")).toBe("true");
+    expect(sidebar.inspection.navigateCalls).toEqual([nav("catalog/" + slug)]);
+    expect(board.inspection.rpcCalls.find((c) => c.method === "listChanges")!.input).toEqual({
+      catalogProject: slug,
+    });
+    expect(board.getByRole("heading", { level: 1 }).textContent).toBe("Мой проект");
+    expect(board.inspection.navigateCalls).toEqual([
+      nav("catalog/" + slug + "/change/t1"),
+      nav("new/" + slug),
+    ]);
+  });
+
+  test("«+ Новое» по закодированному маршруту выбирает проект со slug из пробелов и кириллицы", async () => {
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "new/" + encoded },
+      {
+        rpc: {
+          listProjects: () => [...catalogChoices, ...spaced],
+          listChanges: () => [],
+          listProjectBranches: () => ({ branches: [], defaultBranch: "main", truncated: false }),
+          resolveConfig: () => config,
+        },
+      },
+    );
+    await waitFor(() =>
+      expect((slot.getByRole("combobox", { name: /^Проект/ }) as HTMLSelectElement).value).toBe(slug),
+    );
+    await waitFor(() =>
+      expect(slot.inspection.rpcCalls.find((c) => c.method === "resolveConfig")!.input).toEqual({
+        catalogProject: slug,
+      }),
+    );
+  });
+
+  test("Сайдбар при проекте-оркестраторе считает изменения по целевым repos, а не по проекту треда", async () => {
+    // Given: every change thread lives in the orchestrator project.
+    const orchestrated: Change[] = [
+      change("a", "orch"),
+      change("b", "orch", { repos: [{ projectId: "p2", role: "primary" }] }),
+      change("legacy", "orch", { repos: [] }),
+    ];
+
+    // When
+    const slot = renderSlot(
+      { component: panel.experimental_sidebar! },
+      { subPath: "" },
+      {
+        rpc: {
+          listProjects: () => [...projectChoices, choice("orch", "Orchestrator")],
+          listChanges: () => orchestrated,
+        },
+      },
+    );
+
+    // Then
+    const count = (label: string) =>
+      slot.getByRole("button", { name: new RegExp("^" + label) }).querySelector("small")!.textContent;
+    await waitFor(() => expect(count("Все проекты")).toBe("3"));
+    expect(count("Alpha")).toBe("1");
+    expect(count("Beta")).toBe("1");
+    expect(count("Orchestrator")).toBe("1");
+  });
+
+  test("Модель без reasoningLevel уходит как «model» без висящего «/»", async () => {
+    // Given
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "new/p1" },
+      {
+        rpc: {
+          ...discovered,
+          listChanges: () => [],
+          listProjectBranches: () => ({ branches: [], defaultBranch: "main", truncated: false }),
+          resolveConfig: () => config,
+          startChange: () => ({ threadId: "n" }),
+        },
+      },
+    );
+    fireEvent.change(await slot.findByRole("textbox", { name: /Задача оркестратору/ }), {
+      target: { value: "p" },
+    });
+    const profile = within(
+      slot.getByText("checks.complex", { selector: "strong" }).closest<HTMLElement>(".fs-model-profile")!,
+    );
+    expect((profile.getByRole("textbox", { name: "Reasoning level" }) as HTMLInputElement).value).toBe("");
+
+    // When
+    fireEvent.change(profile.getByRole("textbox", { name: "Model" }), { target: { value: "model-y" } });
+    fireEvent.click(profile.getByRole("button", { name: "Apply execution selection" }));
+    const button = slot.getByRole("button", { name: "Создать изменение" }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+
+    // Then
+    await waitFor(() =>
+      expect(slot.inspection.rpcCalls.find((c) => c.method === "startChange")?.input).toEqual({
+        projectId: "p1",
+        prompt: "p",
+        baseBranch: "main",
+        overrides: { models: { "checks.complex": ["model-y"] } },
+      }),
+    );
   });
 });
