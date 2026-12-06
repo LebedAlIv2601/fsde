@@ -2,13 +2,14 @@ import {
   definePluginApp,
   experimental_useThread,
   useSettings,
+  useBbNavigate,
   type PluginNavPanelProps,
 } from "@get-bb/plugin-sdk/app";
 import { Details } from "./details";
 import { NewChange } from "./new-change";
 import { ChangeTitle, columns, names, Notice, statusNames, usePanel, useQuery, waiting } from "./ui";
 import { stages } from "./workflow";
-import { inProject } from "./contract";
+import { inProject, type ProjectChoice } from "./contract";
 import { Settings, SettingsSection } from "./settings";
 import "./style.css";
 
@@ -43,26 +44,59 @@ function Sidebar({ subPath }: PluginNavPanelProps) {
   const query = useQuery("listChanges", {});
   const changes = query.data ?? [];
   const { scope } = route(subPath);
+  const settings = useSettings();
+  const catalog = projects.length
+    ? !!projects[0].catalogProject
+    : settings.values?.projectDiscoveryMode === "catalog";
+  const filterButton = (path: string, label: string, count: number) => (
+    <button key={path} aria-pressed={scope === path} onClick={() => open(path)}>
+      {label}
+      <small>{count}</small>
+    </button>
+  );
   return (
     <nav className="fs fs-side" aria-label="Фильтр изменений">
-      {[
-        { path: "", label: "Все проекты", count: changes.length },
-        { path: "waiting", label: "Ждут меня", count: changes.filter(waiting).length },
-        ...projects.map((p) => ({
-          path: (p.catalogProject ? "catalog/" : "project/") + p.id,
-          label: p.name,
-          count: changes.filter((c) =>
+      <div className="fs-side-system">
+        {filterButton("", "Все проекты", changes.length)}
+        {filterButton("waiting", "Ждут меня", changes.filter(waiting).length)}
+      </div>
+      <h2>{catalog ? "Каталог проектов" : "Проекты"}</h2>
+      {projects.map((p) =>
+        filterButton(
+          (p.catalogProject ? "catalog/" : "project/") + p.id,
+          p.name,
+          changes.filter((c) =>
             p.catalogProject ? c.workflow.catalogProject === p.catalogProject : inProject(c, p.id),
           ).length,
-        })),
-      ].map((item) => (
-        <button key={item.path} aria-pressed={scope === item.path} onClick={() => open(item.path)}>
-          {item.label}
-          <small>{item.count}</small>
-        </button>
-      ))}
+        ),
+      )}
       <Notice error={discovery.error || query.error} />
     </nav>
+  );
+}
+
+function ProjectLinks({ repos }: Pick<ProjectChoice, "repos">) {
+  const navigate = useBbNavigate();
+  if (!repos.length) return null;
+  return (
+    <ul className="fs-project-links" aria-label="Workspace и репозитории">
+      {repos.map(({ role, projectId, name, path }, index) => {
+        const label = <small>{role === "workspace" ? "workspace" : "repo"}</small>;
+        return (
+          <li key={index}>
+            {projectId ? (
+              <button onClick={() => navigate.toProject(projectId)} title={path}>
+                {label} {name || path || projectId}
+              </button>
+            ) : (
+              <span>
+                {label} {name} <code>{path}</code>
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -96,6 +130,7 @@ function Pult({ subPath }: PluginNavPanelProps) {
     !filter.newForm && !filter.settings,
   );
   const changes = (query.data ?? []).filter((c) => !filter.waiting || waiting(c));
+  const project = projects.find((p) => p.id === filter.project && !!p.catalogProject === filter.catalog);
   const selected = changes.find((c) => c.threadId === filter.selected);
   if (filter.settings)
     return (
@@ -121,11 +156,8 @@ function Pult({ subPath }: PluginNavPanelProps) {
         <>
           <header>
             <div>
-              <h1>
-                {filter.waiting
-                  ? "Ждут меня"
-                  : (projects.find((p) => p.id === filter.project)?.name ?? "Изменения")}
-              </h1>
+              <h1>{filter.waiting ? "Ждут меня" : (project?.name ?? "Изменения")}</h1>
+              {project && <ProjectLinks repos={project.repos} />}
             </div>
             <div>
               <button aria-label="Настройки Пульта" onClick={() => open("settings")}>

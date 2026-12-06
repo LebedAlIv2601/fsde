@@ -128,29 +128,42 @@ function ChangeForm({ target }: { target: ProjectChoice }) {
             <option value="no">Нет</option>
           </select>
         </label>
-        {profiles.map((key) => (
-          <div key={key} className="fs-model-profile">
-            <strong>{key}</strong>
-            <ProviderModelPicker
-              value={selections[key] ?? { providerId, model: "", reasoningLevel: "" }}
-              routing={hostId ? { kind: "host", hostId } : undefined}
-              onChange={(choice) => setModels((previous) => ({ ...previous, [key]: choice }))}
-            />
-            <button
-              type="button"
-              disabled={!selections[key]}
-              onClick={() =>
-                setModels((previous) => {
-                  const next = { ...previous };
-                  delete next[key];
-                  return next;
-                })
-              }
-            >
-              Наследовать
-            </button>
-          </div>
-        ))}
+        {profiles.map((key) => {
+          const choice = selections[key];
+          const inherited = config.data?.models[key]?.[0];
+          const select = (value?: ExperimentalProviderModelPickerValue) =>
+            setModels((previous) => ({ ...previous, [key]: value }));
+          return (
+            <div key={key} className="fs-model-profile" role="group" aria-label={key}>
+              <strong>{key}</strong>
+              {choice ? (
+                <>
+                  <ProviderModelPicker
+                    value={choice}
+                    routing={hostId ? { kind: "host", hostId } : undefined}
+                    onChange={select}
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Сбросить ${key} и наследовать модель`}
+                    onClick={() => select()}
+                  >
+                    ×
+                  </button>
+                </>
+              ) : (
+                <>
+                  {config.data && (
+                    <span>{inherited ? `${inherited} · ${config.data.sources[key]}` : "Модель среды"}</span>
+                  )}
+                  <button type="button" onClick={() => select({ providerId, model: "", reasoningLevel: "" })}>
+                    Переопределить
+                  </button>
+                </>
+              )}
+            </div>
+          );
+        })}
       </details>
       <Notice error={action.error} />
       {!canLaunch && !settings.isLoading && (

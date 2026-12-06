@@ -100,6 +100,48 @@
   gap: 8px;
   text-align: left;
 }
+.fs-side-system {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.fs-side-system button {
+  padding-block: 0.25rem;
+  font-size: 12px;
+}
+.fs-side h2 {
+  margin: 0.45rem 0.55rem 0.15rem;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.fs-project-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.fs-project-links li {
+  min-width: 0;
+}
+.fs-project-links button,
+.fs-project-links li > span {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.fs-project-links button {
+  color: var(--primary);
+}
+.fs-project-links code {
+  font-family: var(--font-mono, monospace);
+}
 .fs-detail {
   margin-top: 16px;
   padding-top: 12px;
