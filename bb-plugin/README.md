@@ -72,4 +72,4 @@ YAML использует вложенные ключи профилей и `mod
 
 BB хранит состояние в namespace `fsde-dev-workflow` корневого треда. Отключение плагина оставляет доступным текстовый процесс FSDE.
 
-[Инструменты оркестратора](skills/fsde-bb-plugin/SKILL.md) · [Архитектура v1](../changes/bb-dev-workflow-plugin/architecture.md)
+[Инструменты оркестратора](skills/fsde-bb-plugin/SKILL.md) · [Решения v1](../docs/decisions/bb-dev-workflow-plugin.md)
