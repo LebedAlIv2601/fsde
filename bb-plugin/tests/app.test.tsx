@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
-import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import { loadPluginApp, renderSlot, type RenderedSlot } from "@get-bb/plugin-sdk/testing/app";
 import type { ComponentType } from "react";
 import { afterEach, describe, expect, test } from "vitest";
 import type { Change, StageFile } from "../contract";
@@ -25,6 +25,16 @@ const project = (id: string, name: string) => ({
 const sidebarThreads = {
   projects: [project("p1", "Alpha"), project("p2", "Beta"), project("ws", "Workspace")],
 };
+
+const choice = (id: string, name: string) => ({
+  id,
+  projectId: id,
+  name,
+  hostId: "h1",
+  repos: [{ projectId: id, name, role: "primary" as const, hostId: "h1", path: "/repo/" + id }],
+});
+const projectChoices = [choice("p1", "Alpha"), choice("p2", "Beta"), choice("ws", "Workspace")];
+const discovered = { listProjects: () => projectChoices };
 
 function change(threadId: string, projectId: string, patch: Parameters<typeof workflow>[1] = {}): Change {
   return { threadId, projectId, workflow: workflow(threadId, patch) };
@@ -62,7 +72,7 @@ describe("Пульт: фильтр канбана по проектам", () => 
       { component: Sidebar },
       { subPath: "" },
       {
-        rpc: { listChanges: () => changes },
+        rpc: { ...discovered, listChanges: () => changes },
         sidebarThreads,
       },
     );
@@ -82,7 +92,7 @@ describe("Пульт: фильтр канбана по проектам", () => 
       { component: panel.experimental_sidebar! },
       { subPath: "" },
       {
-        rpc: { listChanges: () => changes },
+        rpc: { ...discovered, listChanges: () => changes },
         sidebarThreads,
       },
     );
@@ -111,7 +121,7 @@ describe("Пульт: фильтр канбана по проектам", () => 
       { component: panel.component as ComponentType<{ subPath: string }> },
       { subPath: "project/p2" },
       {
-        rpc: { listChanges: forProject },
+        rpc: { ...discovered, listChanges: forProject },
         sidebarThreads,
       },
     );
@@ -136,6 +146,7 @@ describe("Пульт: фильтр канбана по проектам", () => 
       { subPath: "waiting" },
       {
         rpc: {
+          ...discovered,
           listChanges: () => [...changes, change("rw", "p1", { stage: "implementation", status: "rework" })],
         },
         sidebarThreads,
@@ -181,6 +192,7 @@ describe("Пульт: файлы выбранного этапа", () => {
       { subPath: "change/card" },
       {
         rpc: {
+          ...discovered,
           listChanges: () => [card],
           stageFiles: (input: unknown): StageFile[] =>
             (input as { stage: string }).stage === "implementation"
@@ -384,76 +396,6 @@ const thread = (id: string, projectId: string) =>
   ({ status: "ready", thread: { id, projectId, providerId: "prov", status: "idle" } }) as never;
 const tabs = (card: HTMLElement) => within(card.querySelector<HTMLElement>(".fs-tabs")!);
 
-describe("Форма «+ Новое»", () => {
-  const rpc = {
-    listChanges: () => [],
-    listProjectBranches: () => ({ branches: ["main", "feature"], defaultBranch: "main", truncated: false }),
-    resolveConfig: () => config,
-    startChange: () => ({ threadId: "new-thread" }),
-  };
-
-  test("Ветка по умолчанию не дублируется в списке веток", async () => {
-    // When
-    const slot = renderSlot({ component: Pult }, { subPath: "new/p2" }, { rpc, sidebarThreads });
-
-    // Then
-    const select = await slot.findByRole("combobox", { name: /^Базовая ветка/ });
-    await waitFor(() =>
-      expect(
-        within(select)
-          .getAllByRole("option")
-          .map((o) => o.textContent),
-      ).toEqual(["main", "feature"]),
-    );
-    expect((within(select).getByRole("option", { name: "main" }) as HTMLOptionElement).value).toBe("");
-  });
-
-  test("Создаёт изменение в выбранном проекте с явными overrides и открывает карточку", async () => {
-    // Given
-    const slot = renderSlot({ component: Pult }, { subPath: "new/p2" }, { rpc, sidebarThreads });
-    expect((slot.getByRole("combobox", { name: /^Проект/ }) as HTMLSelectElement).value).toBe("p2");
-    fireEvent.change(await slot.findByRole("textbox", { name: /Название изменения/ }), {
-      target: { value: "feature-q" },
-    });
-    fireEvent.change(slot.getByRole("textbox", { name: /Задача оркестратору/ }), {
-      target: { value: "Сделай Q" },
-    });
-    fireEvent.change(slot.getByRole("textbox", { name: /^implement\.standard/ }), {
-      target: { value: " m1 \n\n m2\n" },
-    });
-    const submit = slot.getByRole("button", { name: "Создать изменение" });
-    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
-
-    // When
-    fireEvent.click(submit);
-
-    // Then
-    await waitFor(() =>
-      expect(slot.inspection.navigateCalls).toContainEqual({
-        method: "toPluginPanel",
-        path: "pult",
-        options: { subPath: "change/new-thread" },
-      }),
-    );
-    expect(slot.inspection.rpcCalls.find((c) => c.method === "startChange")!.input).toEqual({
-      projectId: "p2",
-      change: "feature-q",
-      prompt: "Сделай Q",
-      overrides: { models: { "implement.standard": ["m1", "m2"] } },
-    });
-  });
-
-  test("Неизвестный проект в маршруте заменяется первым доступным", async () => {
-    const slot = renderSlot({ component: Pult }, { subPath: "new/zzz" }, { rpc, sidebarThreads });
-    expect((slot.getByRole("combobox", { name: /^Проект/ }) as HTMLSelectElement).value).toBe("p1");
-    await waitFor(() =>
-      expect(
-        slot.inspection.rpcCalls.filter((c) => c.method === "listProjectBranches").map((c) => c.input),
-      ).toEqual([{ projectId: "p1" }]),
-    );
-  });
-});
-
 describe("Карточка изменения: вкладки", () => {
   const card = change("card", "p1", { stage: "acceptance", status: "waiting_user" });
   card.workflow.stages.implementation = {
@@ -469,6 +411,7 @@ describe("Карточка изменения: вкладки", () => {
       { subPath: "change/card" },
       {
         rpc: {
+          ...discovered,
           listChanges: () => [state],
           stageFiles: () => [],
           resolveConfig: () => config,
@@ -556,7 +499,12 @@ describe("Карточка вне текущей выборки (LinkedChange)",
       { component: Pult },
       { subPath: "change/linked" },
       {
-        rpc: { listChanges: () => [], threadWorkflow: () => workflow("linked-change"), stageFiles: () => [] },
+        rpc: {
+          ...discovered,
+          listChanges: () => [],
+          threadWorkflow: () => workflow("linked-change"),
+          stageFiles: () => [],
+        },
         sidebarThreads,
         threads: { linked: thread("linked", "p2") },
       },
@@ -574,7 +522,7 @@ describe("Карточка вне текущей выборки (LinkedChange)",
       { component: Pult },
       { subPath: "change/ghost" },
       {
-        rpc: { listChanges: () => [], threadWorkflow: () => null },
+        rpc: { ...discovered, listChanges: () => [], threadWorkflow: () => null },
         sidebarThreads,
       },
     );
@@ -586,7 +534,7 @@ describe("Карточка вне текущей выборки (LinkedChange)",
       { component: Pult },
       { subPath: "project/p1/change/ghost" },
       {
-        rpc: { listChanges: () => [] },
+        rpc: { ...discovered, listChanges: () => [] },
         sidebarThreads,
       },
     );
@@ -606,7 +554,7 @@ describe("Бейдж навигации", () => {
       { component: Badge },
       {},
       {
-        rpc: { listChanges: () => [...changes, change("rw", "p1", { status: "rework" })] },
+        rpc: { ...discovered, listChanges: () => [...changes, change("rw", "p1", { status: "rework" })] },
         settings: allSurfaces,
       },
     );
@@ -620,7 +568,7 @@ describe("Бейдж навигации", () => {
       { component: Badge },
       {},
       {
-        rpc: { listChanges: () => [changes[0]] },
+        rpc: { ...discovered, listChanges: () => [changes[0]] },
         settings: allSurfaces,
       },
     );
@@ -633,7 +581,7 @@ describe("Бейдж навигации", () => {
       { component: Badge },
       {},
       {
-        rpc: { listChanges: () => changes },
+        rpc: { ...discovered, listChanges: () => changes },
         settings: { ...allSurfaces, showNavBadge: false },
       },
     );
@@ -656,6 +604,7 @@ describe("Дифф файла: сброс состояния при перекл
       { subPath: "change/card" },
       {
         rpc: {
+          ...discovered,
           listChanges: () => [change("card", "p1", { stage: "implementation" })],
           stageFiles: () => files,
           stageFileDiff: () => ({ patch: "", truncated: false }),
@@ -687,13 +636,13 @@ describe("Роутер Пульта", () => {
       const slot = renderSlot(
         { component: Pult },
         { subPath },
-        { rpc: { listChanges: () => changes }, sidebarThreads },
+        { rpc: { ...discovered, listChanges: () => changes }, sidebarThreads },
       );
       const sidebar = renderSlot(
         { component: panel.experimental_sidebar! },
         { subPath },
         {
-          rpc: { listChanges: () => changes },
+          rpc: { ...discovered, listChanges: () => changes },
           sidebarThreads,
         },
       );
@@ -704,4 +653,380 @@ describe("Роутер Пульта", () => {
       expect(sidebar.getByRole("button", { name: /^Все проекты/ }).getAttribute("aria-pressed")).toBe("true");
     },
   );
+});
+
+const catalogChoices = [
+  {
+    id: "shop",
+    catalogProject: "shop",
+    name: "Shop",
+    projectId: "ws",
+    hostId: "h1",
+    repos: [
+      { role: "primary" as const, path: "/local/app", hostId: "h1" },
+      { role: "workspace" as const, projectId: "ws", path: "/repo/ws", hostId: "h1" },
+    ],
+  },
+  {
+    id: "local",
+    catalogProject: "local",
+    name: "Local",
+    hostId: "h1",
+    repos: [{ role: "primary" as const, path: "/local/only", hostId: "h1" }],
+  },
+];
+
+describe("Форма «+ Новое»", () => {
+  const rpc = {
+    ...discovered,
+    listChanges: () => [],
+    listProjectBranches: () => ({ branches: ["main", "feature"], defaultBranch: "main", truncated: false }),
+    resolveConfig: () => config,
+    startChange: () => ({ threadId: "new-thread" }),
+  };
+  const picker = (slot: RenderedSlot, profile: string) =>
+    within(slot.getByText(profile, { selector: "strong" }).closest<HTMLElement>(".fs-model-profile")!);
+  async function choose(slot: RenderedSlot, profile: string, model: string, reasoning: string) {
+    const p = picker(slot, profile);
+    fireEvent.change(p.getByRole("textbox", { name: "Model" }), { target: { value: model } });
+    fireEvent.change(p.getByRole("textbox", { name: "Reasoning level" }), { target: { value: reasoning } });
+    fireEvent.click(p.getByRole("button", { name: "Apply execution selection" }));
+  }
+  async function submit(slot: RenderedSlot) {
+    const button = slot.getByRole("button", { name: "Создать изменение" }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(slot.inspection.rpcCalls.map((c) => c.method)).toContain("startChange"));
+    return slot.inspection.rpcCalls.find((c) => c.method === "startChange")!.input;
+  }
+
+  test("Нет полей «Название изменения» и «Workspace»; ветка по умолчанию не дублируется", async () => {
+    // When
+    const slot = renderSlot({ component: Pult }, { subPath: "new/p2" }, { rpc, sidebarThreads });
+
+    // Then
+    const select = await slot.findByRole("combobox", { name: /^Базовая ветка/ });
+    await waitFor(() =>
+      expect(
+        within(select)
+          .getAllByRole("option")
+          .map((o) => o.textContent),
+      ).toEqual(["main", "feature"]),
+    );
+    expect(slot.queryByRole("textbox", { name: /Название изменения/ })).toBeNull();
+    expect(slot.queryByRole("combobox", { name: /^Workspace/ })).toBeNull();
+  });
+
+  test("Модели выбираются через ProviderModelPicker на хосте проекта, «Наследовать» снимает выбор", async () => {
+    // Given
+    const slot = renderSlot({ component: Pult }, { subPath: "new/p2" }, { rpc, sidebarThreads });
+    fireEvent.change(await slot.findByRole("textbox", { name: /Задача оркестратору/ }), {
+      target: { value: "Сделай Q" },
+    });
+    expect(slot.getAllByTestId("bb-provider-model-picker")).toHaveLength(7);
+    expect(slot.getAllByTestId("bb-provider-model-picker")[0].dataset).toMatchObject({
+      routingKind: "host",
+      routingId: "h1",
+    });
+    const inherit = picker(slot, "review.standard").getByRole("button", { name: "Наследовать" });
+    expect((inherit as HTMLButtonElement).disabled).toBe(true);
+
+    // When
+    await choose(slot, "implement.standard", "model-x", "high");
+    await choose(slot, "review.standard", "model-r", "low");
+    expect((inherit as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(inherit);
+    fireEvent.change(slot.getByRole("combobox", { name: /^Ревью другим провайдером/ }), {
+      target: { value: "no" },
+    });
+    const input = await submit(slot);
+
+    // Then
+    expect(input).toEqual({
+      projectId: "p2",
+      prompt: "Сделай Q",
+      baseBranch: "main",
+      overrides: { cross_provider_review: false, models: { "implement.standard": ["model-x/high"] } },
+    });
+    expect(slot.inspection.navigateCalls).toContainEqual({
+      method: "toPluginPanel",
+      path: "pult",
+      options: { subPath: "change/new-thread" },
+    });
+  });
+
+  test("Без выбранных моделей overrides не отправляются, выбранная ветка уходит как есть", async () => {
+    const slot = renderSlot({ component: Pult }, { subPath: "new/p1" }, { rpc, sidebarThreads });
+    fireEvent.change(await slot.findByRole("textbox", { name: /Задача оркестратору/ }), {
+      target: { value: "p" },
+    });
+    const branch = slot.getByRole("combobox", { name: /^Базовая ветка/ });
+    await within(branch).findByRole("option", { name: "feature" });
+    fireEvent.change(branch, { target: { value: "feature" } });
+    expect(await submit(slot)).toEqual({ projectId: "p1", prompt: "p", baseBranch: "feature" });
+  });
+
+  test("Неизвестный проект в маршруте заменяется первым доступным", async () => {
+    const slot = renderSlot({ component: Pult }, { subPath: "new/zzz" }, { rpc, sidebarThreads });
+    await waitFor(() =>
+      expect((slot.getByRole("combobox", { name: /^Проект/ }) as HTMLSelectElement).value).toBe("p1"),
+    );
+    await waitFor(() =>
+      expect(
+        slot.inspection.rpcCalls.filter((c) => c.method === "listProjectBranches").map((c) => c.input),
+      ).toEqual([{ projectId: "p1", hostId: "h1" }]),
+    );
+  });
+
+  test("Каталожный проект без BB: нет выбора ветки, без оркестратора запуск заблокирован", async () => {
+    // When
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "new/local" },
+      {
+        rpc: { ...rpc, listProjects: () => catalogChoices },
+        settings: { orchestratorProjectId: "" },
+      },
+    );
+    fireEvent.change(await slot.findByRole("textbox", { name: /Задача оркестратору/ }), {
+      target: { value: "p" },
+    });
+    await settle();
+
+    // Then
+    expect(slot.queryByRole("combobox", { name: /^Базовая ветка/ })).toBeNull();
+    expect(slot.getByText(/Выберите проект-оркестратор в настройках/)).toBeTruthy();
+    expect((slot.getByRole("button", { name: "Создать изменение" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(slot.inspection.rpcCalls.map((c) => c.method)).not.toContain("listProjectBranches");
+    expect(slot.inspection.rpcCalls.find((c) => c.method === "resolveConfig")!.input).toEqual({
+      catalogProject: "local",
+    });
+  });
+
+  test("Каталожный проект без BB с оркестратором отправляет catalogProject", async () => {
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "new/local" },
+      {
+        rpc: { ...rpc, listProjects: () => catalogChoices },
+        settings: { orchestratorProjectId: "orch" },
+      },
+    );
+    fireEvent.change(await slot.findByRole("textbox", { name: /Задача оркестратору/ }), {
+      target: { value: "p" },
+    });
+    expect(await submit(slot)).toEqual({ catalogProject: "local", prompt: "p" });
+  });
+});
+
+describe("Пульт в режиме каталога", () => {
+  const catalogChanges: Change[] = [
+    { ...change("c-shop", "ws", { catalogProject: "shop" }), title: "Корзина" },
+    change("c-other", "p1"),
+  ];
+
+  test("Сайдбар показывает проекты каталога и считает изменения по catalogProject", async () => {
+    // When
+    const slot = renderSlot(
+      { component: panel.experimental_sidebar! },
+      { subPath: "" },
+      {
+        rpc: { listProjects: () => catalogChoices, listChanges: () => catalogChanges },
+      },
+    );
+
+    // Then
+    const shop = await slot.findByRole("button", { name: /^Shop/ });
+    await waitFor(() => expect(shop.querySelector("small")!.textContent).toBe("1"));
+    expect(slot.getByRole("button", { name: /^Local/ }).querySelector("small")!.textContent).toBe("0");
+    fireEvent.click(shop);
+    expect(slot.inspection.navigateCalls).toContainEqual({
+      method: "toPluginPanel",
+      path: "pult",
+      options: { subPath: "catalog/shop" },
+    });
+  });
+
+  test("Доска проекта каталога запрашивает изменения по catalogProject и показывает заголовок треда", async () => {
+    // When
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "catalog/shop" },
+      {
+        rpc: { listProjects: () => catalogChoices, listChanges: () => [catalogChanges[0]] },
+      },
+    );
+
+    // Then
+    expect(await slot.findByText("Корзина")).toBeTruthy();
+    expect(slot.getByRole("heading", { level: 1 }).textContent).toBe("Shop");
+    expect(slot.inspection.rpcCalls.find((c) => c.method === "listChanges")!.input).toEqual({
+      catalogProject: "shop",
+    });
+    expect(slot.getByRole("button", { name: /Корзина/ }).textContent).toContain("Shop");
+  });
+});
+
+describe("Заголовок изменения", () => {
+  const untitled = (): Change => {
+    const row = change("t1", "p1");
+    delete row.workflow.change;
+    return row;
+  };
+
+  test("Живой заголовок треда BB важнее сохранённого; без заголовков — «Новое изменение»", async () => {
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "" },
+      {
+        rpc: {
+          ...discovered,
+          listChanges: () => [
+            { ...untitled(), title: "Старый" },
+            { ...untitled(), threadId: "t2", title: null },
+          ],
+        },
+        threads: {
+          t1: { status: "ready", thread: { id: "t1", projectId: "p1", title: "Авто-заголовок BB" } } as never,
+        },
+      },
+    );
+    expect(await slot.findByText("Авто-заголовок BB")).toBeTruthy();
+    expect(slot.queryByText("Старый")).toBeNull();
+    expect(slot.getByText("Новое изменение")).toBeTruthy();
+  });
+
+  test("Строка контекста треда показывает заголовок треда вместо change", async () => {
+    const Summary = contextItem.banner!.summary as ComponentType<{ threadId: string }>;
+    const slot = renderSlot(
+      { component: Summary },
+      { threadId: "t1" },
+      {
+        rpc: { threadWorkflow: () => untitled().workflow },
+        settings: allSurfaces,
+        threads: { t1: { status: "ready", thread: { id: "t1", projectId: "p1", title: "Авто" } } as never },
+      },
+    );
+    expect((await slot.findByRole("button")).textContent).toContain("Авто · Контекст");
+  });
+});
+
+describe("Экран настроек Пульта", () => {
+  const settingsData = (patch: object = {}) => ({
+    orchestratorProjectId: "",
+    projectDiscoveryMode: "bb",
+    catalogProjectId: "",
+    projectWorkspaces: { p1: "ws" },
+    showThreadHeaderRow: true,
+    showThreadContextItem: true,
+    showNavBadge: true,
+    projects: [
+      { id: "p1", name: "Alpha" },
+      { id: "p2", name: "Beta" },
+      { id: "ws", name: "Workspace" },
+    ],
+    ...patch,
+  });
+  const saves = (slot: RenderedSlot) =>
+    slot.inspection.rpcCalls.filter((c) => c.method === "saveSettings").map((c) => c.input);
+
+  test("Маршрут settings открывает настройки без запроса проектов и изменений", async () => {
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "settings" },
+      {
+        rpc: { getSettings: () => settingsData() },
+      },
+    );
+    expect(await slot.findByRole("heading", { name: "Настройки Пульта" })).toBeTruthy();
+    await slot.findByRole("combobox", { name: /^Проект оркестратора/ });
+    expect(slot.inspection.rpcCalls.map((c) => c.method)).toEqual(["getSettings"]);
+  });
+
+  test("Кнопка ⚙ на доске ведёт в настройки", async () => {
+    const slot = renderSlot(
+      { component: Pult },
+      { subPath: "" },
+      { rpc: { ...discovered, listChanges: () => [] } },
+    );
+    fireEvent.click(await slot.findByRole("button", { name: "Настройки Пульта" }));
+    expect(slot.inspection.navigateCalls).toContainEqual({
+      method: "toPluginPanel",
+      path: "pult",
+      options: { subPath: "settings" },
+    });
+  });
+
+  test("Режим bb: оркестратор, workspace проекта и флаги сохраняются точечными патчами", async () => {
+    // Given
+    const settingsSection = app.settingsSections[0]!;
+    const slot = renderSlot(settingsSection, {} as never, {
+      rpc: { getSettings: () => settingsData(), saveSettings: () => ({ ok: true }) },
+    });
+    const orchestrator = await slot.findByRole("combobox", { name: /^Проект оркестратора/ });
+
+    // When
+    fireEvent.change(orchestrator, { target: { value: "p2" } });
+    await waitFor(() => expect(saves(slot)).toHaveLength(1));
+    await waitFor(() => expect(slot.container.querySelector("fieldset")!.disabled).toBe(false));
+    const alphaWorkspace = slot.getByRole("combobox", { name: "Workspace для Alpha" }) as HTMLSelectElement;
+    expect(alphaWorkspace.value).toBe("ws");
+    expect(within(alphaWorkspace).queryByRole("option", { name: "Alpha" })).toBeNull();
+    fireEvent.change(alphaWorkspace, { target: { value: "" } });
+    await waitFor(() => expect(saves(slot)).toHaveLength(2));
+    await waitFor(() => expect(slot.container.querySelector("fieldset")!.disabled).toBe(false));
+    fireEvent.click(slot.getByRole("checkbox", { name: /Счётчик «Ждут меня»/ }));
+    await waitFor(() => expect(saves(slot)).toHaveLength(3));
+
+    // Then
+    expect(saves(slot)).toEqual([
+      { orchestratorProjectId: "p2" },
+      { workspace: { projectId: "p1", workspaceProjectId: "" } },
+      { showNavBadge: false },
+    ]);
+    expect(slot.queryByRole("combobox", { name: /^Проект каталога/ })).toBeNull();
+    expect(slot.inspection.rpcCalls.filter((c) => c.method === "getSettings").length).toBeGreaterThan(1);
+  });
+
+  test("Режим каталога: выбор проекта каталога вместо таблицы workspace", async () => {
+    // Given
+    const slot = renderSlot(app.settingsSections[0]!, {} as never, {
+      rpc: {
+        getSettings: () => settingsData({ projectDiscoveryMode: "catalog", catalogProjectId: "ws" }),
+        saveSettings: () => ({ ok: true }),
+      },
+    });
+    const catalog = (await slot.findByRole("combobox", { name: /^Проект каталога/ })) as HTMLSelectElement;
+
+    // When
+    fireEvent.change(catalog, { target: { value: "p1" } });
+    await waitFor(() => expect(saves(slot)).toHaveLength(1));
+    await waitFor(() => expect(slot.container.querySelector("fieldset")!.disabled).toBe(false));
+    await waitFor(() => expect(slot.container.querySelector("fieldset")!.disabled).toBe(false));
+    fireEvent.change(slot.getByRole("combobox", { name: /^Источник проектов/ }), { target: { value: "bb" } });
+
+    // Then
+    expect(catalog.value).toBe("ws");
+    expect(slot.queryByRole("combobox", { name: /^Workspace для/ })).toBeNull();
+    await waitFor(() =>
+      expect(saves(slot)).toEqual([{ catalogProjectId: "p1" }, { projectDiscoveryMode: "bb" }]),
+    );
+  });
+
+  test("Ошибка сохранения показывается пользователю", async () => {
+    const slot = renderSlot(app.settingsSections[0]!, {} as never, {
+      rpc: {
+        getSettings: () => settingsData(),
+        saveSettings: () => {
+          throw new Error("Выберите отдельный workspace.");
+        },
+      },
+    });
+    fireEvent.change(await slot.findByRole("combobox", { name: "Workspace для Beta" }), {
+      target: { value: "ws" },
+    });
+    expect(await slot.findByText("Выберите отдельный workspace.")).toBeTruthy();
+  });
 });

@@ -17,7 +17,8 @@ export type CommitFile = {
   additions: number;
   deletions: number;
 };
-type Thread = { id: string; projectId: string; archivedAt?: number };
+type Thread = { id: string; projectId: string; archivedAt?: number; title?: string };
+export type Project = { name: string; hostId: string; path: string };
 
 // Inputs of bb--git as reported by `bb plugin rpc inspect bb--git` (strict, like the real contract).
 const sha = z.string().regex(/^[0-9a-f]{4,40}$/);
@@ -53,15 +54,16 @@ export function workflow(change = "change-a", patch: Partial<Workflow> = {}): Wo
   return { ...initial(change, [{ projectId: "p1", role: "primary" }], 1), ...patch };
 }
 
-export async function createWorld() {
+export async function createWorld(options: { settings?: Record<string, string | boolean> } = {}) {
   const metadata = new Map<string, Json>();
   const threads: Thread[] = [];
-  const projects = new Map<string, { hostId: string; path: string }>([
-    ["p1", { hostId: "h1", path: "/repo/p1" }],
-    ["p2", { hostId: "h1", path: "/repo/p2" }],
-    ["ws", { hostId: "h1", path: "/repo/ws" }],
-    ["remote", { hostId: "h2", path: "/srv/remote" }],
+  const projects = new Map<string, Project>([
+    ["p1", { name: "Alpha", hostId: "h1", path: "/repo/p1" }],
+    ["p2", { name: "Beta", hostId: "h1", path: "/repo/p2" }],
+    ["ws", { name: "Workspace", hostId: "h1", path: "/repo/ws" }],
+    ["remote", { name: "Remote", hostId: "h2", path: "/srv/remote" }],
   ]);
+  const listing = { truncated: false };
   const files = new Map<string, string>(); // `${hostId}:${absolutePath}` → content
   const commits = new Map<string, CommitFile[] | "unavailable">(); // `${environmentId}:${sha}`
   const viewed = new Map<string, { path: string; revision: string }[]>();
@@ -77,7 +79,11 @@ export async function createWorld() {
   const events = new Map<string, { seq: number; type: string; data: unknown }[]>();
   let sendError: Error | null = null;
 
-  const { bb, harness } = createFakePluginHost({ pluginId: PLUGIN_ID, agentSkillIds: ["fsde-bb-plugin"] });
+  const { bb, harness } = createFakePluginHost({
+    pluginId: PLUGIN_ID,
+    agentSkillIds: ["fsde-bb-plugin"],
+    ...(options.settings && { settings: options.settings }),
+  });
   const stub = harness.sdk.stub.bind(harness.sdk) as (path: string, fn: (...args: any[]) => unknown) => void;
 
   stub("threads.getPluginMetadata", async ({ threadId }: { threadId: string }) =>
@@ -100,6 +106,7 @@ export async function createWorld() {
         id: t.id,
         projectId: t.projectId,
         archivedAt: t.archivedAt ?? null,
+        title: t.title ?? null,
         parentThreadId: null,
       })),
   );
@@ -113,10 +120,33 @@ export async function createWorld() {
     if (sendError) throw sendError;
     return {};
   });
+  const projectResponse = (id: string, project: Project) => ({
+    id,
+    name: project.name,
+    sources: [{ hostId: project.hostId, path: project.path, isDefault: true }],
+  });
   stub("projects.get", async ({ projectId }: { projectId: string }) => {
     const project = projects.get(projectId);
     if (!project) throw new Error("unknown project " + projectId);
-    return { id: projectId, sources: [{ hostId: project.hostId, path: project.path, isDefault: true }] };
+    return projectResponse(projectId, project);
+  });
+  stub("projects.list", async () => [...projects].map(([id, project]) => projectResponse(id, project)));
+  // Like host.list_paths: recursive, paths relative to the root, a fuzzy query that also lets unrelated
+  // files through. Here every file under the root is returned, so the plugin must filter itself.
+  stub("files.listPaths", async ({ hostId, path }: { hostId: string; path: string }) => {
+    const prefix = hostId + ":" + path.replace(/\/$/, "") + "/";
+    const paths = [...files.keys()]
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => key.slice(prefix.length))
+      .map((relative) => ({
+        kind: "file",
+        name: relative.split("/").at(-1)!,
+        path: relative,
+        positions: [],
+        rootPath: path,
+        score: 1,
+      }));
+    return { paths, truncated: listing.truncated };
   });
   stub("hosts.directory", async ({ hostId }: { hostId: string }) => {
     const directory = homes.get(hostId);
@@ -212,6 +242,7 @@ export async function createWorld() {
     metadata,
     threads,
     projects,
+    listing,
     files,
     commits,
     viewed,

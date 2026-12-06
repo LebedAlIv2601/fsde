@@ -419,74 +419,6 @@ describe("RPC listProjectBranches", () => {
   });
 });
 
-describe("RPC startChange", () => {
-  test("Создаёт корневой тред с начальным pluginMetadata, repos и явными overrides", async () => {
-    // Given
-    const world = await createWorld();
-    const overrides = { cross_provider_review: false, models: { "review.standard": ["r1"] } };
-
-    // When
-    const result = await world.rpc("startChange", {
-      projectId: "p1",
-      workspaceProjectId: "ws",
-      baseBranch: "develop",
-      change: "feature-y",
-      prompt: "Сделай Y",
-      overrides,
-    });
-
-    // Then
-    expect(result).toEqual({ threadId: "spawned-1" });
-    const [args] = world.harness.inspection.sdk.callsTo("threads.spawn")[0] as [any];
-    expect(args.projectId).toBe("p1");
-    expect(args.prompt).toContain("Сделай Y");
-    expect(args.environment).toMatchObject({
-      type: "host",
-      hostId: "h1",
-      workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: "develop" } },
-    });
-    const state = metadata.parse(args.pluginMetadata);
-    expect(state).toMatchObject({
-      version: 1,
-      change: "feature-y",
-      stage: "context",
-      status: "active",
-      round: 1,
-      overrides,
-      repos: [
-        { projectId: "p1", role: "primary", branch: "develop" },
-        { projectId: "ws", role: "workspace" },
-      ],
-    });
-  });
-
-  test("Без ветки и overrides — дефолтная база и без ключа overrides", async () => {
-    // Given
-    const world = await createWorld();
-
-    // When
-    await world.rpc("startChange", { projectId: "p1", change: "c", prompt: "p" });
-
-    // Then
-    const [args] = world.harness.inspection.sdk.callsTo("threads.spawn")[0] as [any];
-    expect(args.environment.workspace.baseBranch).toEqual({ kind: "default" });
-    expect(args.pluginMetadata.overrides).toBeUndefined();
-    expect(args.pluginMetadata.repos).toEqual([{ projectId: "p1", role: "primary" }]);
-  });
-
-  test("Отклоняет overrides с неизвестными ключами", async () => {
-    const world = await createWorld();
-    const call = world.rpc("startChange", {
-      projectId: "p1",
-      change: "c",
-      prompt: "p",
-      overrides: { rules: ["x"] },
-    });
-    await expect(call).rejects.toThrow();
-    expect(world.harness.inspection.sdk.callsTo("threads.spawn")).toEqual([]);
-  });
-});
-
 describe("RPC submitAcceptance", () => {
   const onAcceptance = () => workflow("c", { stage: "acceptance", status: "waiting_user" });
 
@@ -756,5 +688,24 @@ describe("bb.agents.configure: side-чат и пустые overrides", () => {
     });
     const result = await world.harness.behavior.resolveAgentConfiguration(context);
     expect(result.instructions).toContain('{"cross_provider_review":false}');
+  });
+});
+
+describe("RPC listChanges: каталог и заголовок", () => {
+  test("Фильтр catalogProject отбирает изменения проекта каталога, title берётся из треда", async () => {
+    // Given
+    const world = await createWorld();
+    const { change: _untitled, ...untitled } = workflow("x", { catalogProject: "shop" });
+    world.seed("shop-1", untitled, { title: "Авто-заголовок" });
+    world.seed("other", workflow("other", { catalogProject: "blog" }));
+    world.seed("plain", workflow("plain"));
+
+    // When
+    const changes = await world.rpc("listChanges", { catalogProject: "shop" });
+
+    // Then
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ threadId: "shop-1", title: "Авто-заголовок" });
+    expect(changes[0].workflow).not.toHaveProperty("change");
   });
 });

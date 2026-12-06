@@ -335,3 +335,91 @@ describe("Каскад YAML: проекты на разных машинах", (
     ]);
   });
 });
+
+describe("Каскад YAML: новые scope и наследование", () => {
+  test('Список только из пустых строк (["", "  "]) наследует нижний слой', async () => {
+    // Given
+    const world = await createWorld();
+    world.files.set(USER, "models:\n  implement: { standard: [user-impl] }\n");
+    world.files.set(PROJECT, 'models:\n  implement: { standard: ["", "  "] }\n');
+
+    // When
+    const config = await world.rpc("resolveConfig", { projectId: "p1" });
+
+    // Then
+    expect(config.models["implement.standard"]).toEqual(["user-impl"]);
+    expect(config.sources["implement.standard"]).toBe("user");
+    expect(config.layers.find((l: { source: string }) => l.source === "project").models).toEqual({});
+  });
+
+  test("Режим bb: workspace проекта берётся из настроек projectWorkspaces", async () => {
+    // Given
+    const world = await createWorld({ settings: { projectWorkspaces: JSON.stringify({ p1: "remote" }) } });
+    world.files.set("h2:/srv/remote/.fsde/dev-workflow.yaml", "rules: [ws-rule]\n");
+
+    // When
+    const config = await world.rpc("resolveConfig", { projectId: "p1" });
+
+    // Then
+    expect(config.layers.map((l: { source: string; path?: string }) => [l.source, l.path])).toEqual([
+      ["default", undefined],
+      ["user", HOME + "/.config/fsde/dev-workflow.yaml"],
+      ["workspace", "/srv/remote/.fsde/dev-workflow.yaml"],
+      ["project", "/repo/p1/.fsde/dev-workflow.yaml"],
+    ]);
+    expect(config.rules).toEqual(["ws-rule"]);
+  });
+
+  test("Каталожный проект: слои читаются по path и hostId репозиториев, даже без проекта BB", async () => {
+    // Given
+    const world = await createWorld({
+      settings: { projectDiscoveryMode: "catalog", catalogProjectId: "home" },
+    });
+    world.projects.set("home", { name: "Home", hostId: "h1", path: "/home-repo" });
+    world.files.set(
+      "h1:/home-repo/Projects/local/INDEX.md",
+      "---\nworkspace:\n  path: /local/ws\nrepos:\n  - path: /local/app\n---\n",
+    );
+    world.files.set("h1:/local/ws/.fsde/dev-workflow.yaml", "rules: [ws]\n");
+    world.files.set("h1:/local/app/.fsde/dev-workflow.yaml", "rules: [app]\n");
+
+    // When
+    const config = await world.rpc("resolveConfig", { catalogProject: "local" });
+
+    // Then
+    expect(config.rules).toEqual(["ws", "app"]);
+    expect(config.sources.rules).toBe("project");
+  });
+
+  test("repoIndex выбирает репозиторий изменения для project-слоя", async () => {
+    // Given
+    const world = await createWorld();
+    world.seed(
+      "root",
+      workflow("c", {
+        repos: [
+          { role: "primary", path: "/local/app", hostId: "h2" },
+          { role: "repo", projectId: "p2" },
+        ],
+      }),
+    );
+    world.files.set("h2:/local/app/.fsde/dev-workflow.yaml", "rules: [app-h2]\n");
+    world.files.set("h1:/repo/p2/.fsde/dev-workflow.yaml", "rules: [p2]\n");
+
+    // When
+    const first = await world.rpc("resolveConfig", { repoIndex: 0, threadId: "root" });
+    const second = await world.tool("fsde_workflow_get", { repoIndex: 1 }, { threadId: "root" });
+
+    // Then
+    expect(first.rules).toEqual(["app-h2"]);
+    expect(first.layers[1].path).toBe(REMOTE_HOME + "/.config/fsde/dev-workflow.yaml");
+    expect(second.config.rules).toEqual(["p2"]);
+  });
+
+  test("Без projectId, catalogProject и repoIndex fsde_workflow_get не разрешает каскад", async () => {
+    const world = await createWorld();
+    world.seed("root", workflow("c"));
+    const result = await world.tool("fsde_workflow_get", {});
+    expect(result.config).toBeUndefined();
+  });
+});

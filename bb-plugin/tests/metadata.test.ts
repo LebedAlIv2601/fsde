@@ -39,6 +39,18 @@ describe("Схема pluginMetadata", () => {
     expect(result.success).toBe(true);
   });
 
+  test("Принимает изменение без change и репозиторий каталога только с path", () => {
+    // Given
+    const { change: _omit, ...state } = {
+      ...valid(),
+      catalogProject: "shop",
+      repos: [{ role: "primary" as const, path: "/local/app", hostId: "h1", name: "app" }],
+    };
+
+    // Then
+    expect(metadata.safeParse(state).success).toBe(true);
+  });
+
   test.each([
     ["чужой namespace-объект", { foo: "bar" }],
     ["пустой объект", {}],
@@ -52,6 +64,7 @@ describe("Схема pluginMetadata", () => {
     ["неизвестный ключ в overrides", { ...valid(), overrides: { rules: ["x"] } }],
     ["неизвестный профиль модели", { ...valid(), overrides: { models: { "deploy.standard": ["m"] } } }],
     ["repo без роли", { ...valid(), repos: [{ projectId: "p1" }] }],
+    ["repo без projectId и path", { ...valid(), repos: [{ role: "primary", name: "app" }] }],
     [
       "prUrl не http(s)",
       { ...valid(), repos: [{ projectId: "p1", role: "primary", prUrl: "javascript:alert(1)" }] },
