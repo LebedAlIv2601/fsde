@@ -8,7 +8,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { rpcContract, type Change, type Config, type StageFile } from "./contract";
 import { profiles, stages, type Stage } from "./workflow";
-import { Inspector, names, Notice, statusNames, useAction, useQuery } from "./ui";
+import { ChangeTitle, Inspector, names, Notice, statusNames, useAction, useQuery } from "./ui";
 
 function CommitDiff({ file }: { file: StageFile }) {
   const rpc = useRpc<typeof rpcContract>();
@@ -302,19 +302,30 @@ const outcomeNames = { full: "Полная приёмка", partial: "Части
 
 export function Details({ change }: { change: Change }) {
   const [tab, select] = useState("Этапы");
-  const [projectId, setProject] = useState(change.projectId);
+  const refs = change.workflow.repos;
+  const [repoIndex, setRepo] = useState(
+    Math.max(
+      0,
+      refs.findIndex((ref) => ref.role === "primary"),
+    ),
+  );
   const nav = useBbNavigate();
   const { projects } = experimental_useSidebarThreads();
+  const selectedIndex = refs[repoIndex] ? repoIndex : 0;
+  const ref = refs[selectedIndex];
+  const scope = ref?.path ? { repoIndex: selectedIndex } : { projectId: ref?.projectId ?? change.projectId };
   const config = useQuery(
     "resolveConfig",
-    { projectId, threadId: change.threadId },
+    { ...scope, threadId: change.threadId },
     tab === "Модели" || tab === "Настройки",
   );
   return (
     <article className="fs-detail">
       <header>
         <div>
-          <h2>{change.workflow.change}</h2>
+          <h2>
+            <ChangeTitle threadId={change.threadId} title={change.title} change={change.workflow.change} />
+          </h2>
           <small>
             {statusNames[change.workflow.status]} · раунд {change.workflow.round}
           </small>
@@ -333,13 +344,19 @@ export function Details({ change }: { change: Change }) {
         <>
           <label>
             Проект конфигурации
-            <select value={projectId} onChange={(e) => setProject(e.target.value)}>
-              {[...new Set([change.projectId, ...change.workflow.repos.map((r) => r.projectId)])].map(
-                (id) => (
-                  <option key={id} value={id}>
-                    {projects.find((project) => project.id === id)?.name ?? id}
-                  </option>
-                ),
+            <select value={selectedIndex} onChange={(e) => setRepo(Number(e.target.value))}>
+              {refs.map((ref, i) => (
+                <option key={i} value={i}>
+                  {ref.name ||
+                    projects.find((p) => p.id === ref.projectId)?.name ||
+                    ref.path ||
+                    ref.projectId}
+                </option>
+              ))}
+              {!refs.length && (
+                <option value={0}>
+                  {projects.find((p) => p.id === change.projectId)?.name ?? change.projectId}
+                </option>
               )}
             </select>
           </label>

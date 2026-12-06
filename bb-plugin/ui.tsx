@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { experimental_useRpcQuery, useBbNavigate } from "@get-bb/plugin-sdk/app";
+import { experimental_useRpcQuery, experimental_useThread, useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { rpcContract, type Change, type Config } from "./contract";
 import { profiles, type Stage } from "./workflow";
 import type { z } from "zod";
@@ -22,6 +22,18 @@ export const statusNames = {
   rework: "Доработка",
   done: "Завершено",
 };
+export function ChangeTitle({
+  threadId,
+  title,
+  change,
+}: {
+  threadId: string;
+  title?: string | null;
+  change?: string;
+}) {
+  const { thread } = experimental_useThread(threadId);
+  return <>{(thread ? thread.title : title) || change || "Новое изменение"}</>;
+}
 export function waiting({ workflow }: Change) {
   return workflow.status === "waiting_user" || workflow.status === "rework";
 }

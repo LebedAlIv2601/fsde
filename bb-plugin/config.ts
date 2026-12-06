@@ -2,7 +2,7 @@ import { experimental_BbHttpError, type PluginBbSdk } from "@get-bb/plugin-sdk";
 import { parse } from "yaml";
 import { z } from "zod";
 import { configScope, type Config, layer } from "./contract";
-import { profiles, type Workflow } from "./workflow";
+import { profiles, type RepoRef, type Workflow } from "./workflow";
 
 const entries = z
   .array(z.string().trim())
@@ -53,7 +53,7 @@ async function readLayer(
       "standard" | "complex",
     ];
     const values = role === "review" ? parsed.models?.review?.standard : parsed.models?.[role]?.[size];
-    if (values) result.models[key] = values;
+    if (values?.length) result.models[key] = values;
   }
   result.present = true;
   if (parsed.models?.cross_provider_review !== undefined)
@@ -62,22 +62,35 @@ async function readLayer(
   return result;
 }
 
+async function location(sdk: PluginBbSdk, ref?: Partial<RepoRef>) {
+  if (ref?.path && ref.hostId) return { path: ref.path, hostId: ref.hostId };
+  if (ref?.projectId) return projectSource(sdk, ref.projectId);
+  throw new Error("Не удалось определить каталог и хост проекта.");
+}
+
 export async function resolveConfig(
   sdk: PluginBbSdk,
   scope: z.infer<typeof configScope>,
-  workflow?: Workflow,
+  workflow?: Pick<Workflow, "repos" | "overrides">,
 ): Promise<Config> {
-  const primary = await projectSource(sdk, scope.projectId);
-  const workspaceId =
-    scope.workspaceProjectId ?? workflow?.repos.find((repo) => repo.role === "workspace")?.projectId;
+  const repos = workflow?.repos ?? [];
+  const selected =
+    scope.repoIndex !== undefined
+      ? repos[scope.repoIndex]
+      : scope.projectId
+        ? (repos.find((r) => r.projectId === scope.projectId) ?? { projectId: scope.projectId })
+        : (repos.find((r) => r.role === "primary") ?? repos[0]);
+  const primary = await location(sdk, selected);
+  const workspace = scope.workspaceProjectId
+    ? { projectId: scope.workspaceProjectId }
+    : repos.find((repo) => repo.role === "workspace");
   const home = await sdk.hosts.directory({ hostId: primary.hostId });
   const layers: Config["layers"] = [{ source: "default", present: true, models: {}, rules: [] }];
   layers.push(await readLayer(sdk, "user", primary.hostId, home.directory, ".config/fsde/dev-workflow.yaml"));
-  if (workspaceId && workspaceId !== scope.projectId) {
-    const workspace = await projectSource(sdk, workspaceId);
-    layers.push(
-      await readLayer(sdk, "workspace", workspace.hostId, workspace.path, ".fsde/dev-workflow.yaml"),
-    );
+  if (workspace) {
+    const source = await location(sdk, workspace);
+    if (source.hostId !== primary.hostId || source.path !== primary.path)
+      layers.push(await readLayer(sdk, "workspace", source.hostId, source.path, ".fsde/dev-workflow.yaml"));
   }
   layers.push(await readLayer(sdk, "project", primary.hostId, primary.path, ".fsde/dev-workflow.yaml"));
   if (workflow?.overrides) {

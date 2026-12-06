@@ -1,19 +1,80 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { configScope, rpcContract, type Change } from "./contract";
+import { configScope, rpcContract, preferences, workspaceMap, type Change } from "./contract";
 import { resolveConfig, projectSource } from "./config";
 import { archiveSnapshot, stageFileDiff, stageFiles, toggleFileViewed } from "./git";
 import { applyUpdate, initial, metadata, update, type Workflow } from "./workflow";
+import { listProjects } from "./projects";
 
 export { rpcContract };
 
 export default function plugin(bb: BbPluginApi) {
   const { sdk } = bb;
-  bb.settings.define({
+  const settings = bb.settings.define({
+    orchestratorProjectId: { type: "project", label: "Проект оркестратора" },
+    projectDiscoveryMode: {
+      type: "select",
+      label: "Источник проектов",
+      options: ["bb", "catalog"],
+      default: "bb",
+    },
+    catalogProjectId: { type: "project", label: "Проект каталога" },
+    projectWorkspaces: {
+      type: "string",
+      label: "Привязки workspace (JSON)",
+      default: "{}",
+      experimental_schema: z.string().refine((value) => {
+        try {
+          return workspaceMap.safeParse(JSON.parse(value)).success;
+        } catch {
+          return false;
+        }
+      }, "Ожидается карта projectId → workspaceProjectId"),
+    },
     showThreadHeaderRow: { type: "boolean", label: "Полоса этапов в треде", default: true },
     showThreadContextItem: { type: "boolean", label: "Строка состояния в треде", default: true },
     showNavBadge: { type: "boolean", label: "Счётчик «Ждут меня»", default: true },
   });
+
+  async function getSettings() {
+    const values = await settings.get();
+    return preferences.parse({
+      ...values,
+      orchestratorProjectId: values.orchestratorProjectId ?? "",
+      catalogProjectId: values.catalogProjectId ?? "",
+      projectWorkspaces: JSON.parse(values.projectWorkspaces),
+    });
+  }
+  settings.onChange(() => bb.rpc.experimental_invalidate(["settings", "projects"]));
+
+  async function targetProject(
+    scope: { projectId?: string; catalogProject?: string },
+    prefs: z.infer<typeof preferences>,
+  ) {
+    const choices = await listProjects(sdk, prefs);
+    const target = choices.find((p) =>
+      prefs.projectDiscoveryMode === "catalog"
+        ? !!scope.catalogProject && p.catalogProject === scope.catalogProject
+        : !scope.catalogProject && p.id === scope.projectId,
+    );
+    if (!target) throw new Error("Выберите проект из текущего источника в Пульте.");
+    return target;
+  }
+
+  async function readConfig(scope: z.infer<typeof configScope>, workflow?: Workflow) {
+    if (workflow) return resolveConfig(sdk, scope, workflow);
+    const prefs = await getSettings();
+    if (scope.catalogProject) {
+      const target = await targetProject(scope, prefs);
+      return resolveConfig(sdk, scope, { repos: target.repos });
+    }
+    const workspaceProjectId =
+      scope.workspaceProjectId ??
+      (scope.projectId && prefs.projectDiscoveryMode === "bb"
+        ? prefs.projectWorkspaces[scope.projectId]
+        : undefined);
+    return resolveConfig(sdk, { ...scope, workspaceProjectId });
+  }
 
   // Serialize read-modify-write operations on one namespace, including snapshot and acceptance.
   const pending = new Map<string, Promise<unknown>>();
@@ -56,7 +117,7 @@ export default function plugin(bb: BbPluginApi) {
     return writeMetadata(threadId, data);
   }
 
-  async function listChanges(projectId?: string) {
+  async function listChanges({ projectId, catalogProject }: z.infer<typeof rpcContract.listChanges.input>) {
     const changes: Change[] = [];
     const limit = 100;
     const recent = Date.now() - 30 * 24 * 60 * 60 * 1000;
@@ -73,13 +134,18 @@ export default function plugin(bb: BbPluginApi) {
         const namespaces = new Map(batch.threads.map((row) => [row.threadId, row.metadata]));
         for (const thread of threads) {
           const parsed = metadata.safeParse(namespaces.get(thread.id));
-          if (!parsed.success) continue;
+          if (!parsed.success || (catalogProject && parsed.data.catalogProject !== catalogProject)) continue;
           if (
             !projectId ||
             thread.projectId === projectId ||
             parsed.data.repos.some((repo) => repo.projectId === projectId)
           ) {
-            changes.push({ threadId: thread.id, projectId: thread.projectId, workflow: parsed.data });
+            changes.push({
+              threadId: thread.id,
+              projectId: thread.projectId,
+              title: thread.title ?? null,
+              workflow: parsed.data,
+            });
           }
         }
         if (page.length < limit) break;
@@ -89,6 +155,28 @@ export default function plugin(bb: BbPluginApi) {
   }
 
   bb.rpc.register(rpcContract, {
+    listProjects: async () => listProjects(sdk, await getSettings()),
+    getSettings: async () => ({
+      ...(await getSettings()),
+      projects: (await sdk.projects.list()).map(({ id, name }) => ({ id, name })),
+    }),
+    saveSettings: ({ workspace, ...patch }) =>
+      edit("plugin-settings", async () => {
+        const map = (await getSettings()).projectWorkspaces;
+        if (workspace) {
+          if (workspace.projectId === workspace.workspaceProjectId)
+            throw new Error("Выберите отдельный workspace.");
+          if (workspace.workspaceProjectId) map[workspace.projectId] = workspace.workspaceProjectId;
+          else delete map[workspace.projectId];
+        }
+        await settings.experimental_set({
+          ...patch,
+          ...(patch.orchestratorProjectId === "" && { orchestratorProjectId: null }),
+          ...(patch.catalogProjectId === "" && { catalogProjectId: null }),
+          ...(workspace && { projectWorkspaces: JSON.stringify(map) }),
+        });
+        return { ok: true as const };
+      }),
     recordedModel: async ({ threadId }) => {
       const events = sdk.threads.events;
       const [started] = await events.list({ threadId, types: ["turn/started"], order: "desc", limit: "1" });
@@ -114,12 +202,12 @@ export default function plugin(bb: BbPluginApi) {
       ).trim();
       return recorded ? { model: recorded, reasoningLevel } : null;
     },
-    listChanges: (input) => listChanges(input.projectId),
+    listChanges,
     threadWorkflow: async ({ threadId }) => metadata.safeParse(await read(threadId)).data ?? null,
     resolveConfig: async (scope) =>
-      resolveConfig(sdk, scope, scope.threadId ? await required(scope.threadId) : undefined),
-    listProjectBranches: async ({ projectId, query }) => {
-      const { hostId } = await projectSource(sdk, projectId);
+      readConfig(scope, scope.threadId ? await required(scope.threadId) : undefined),
+    listProjectBranches: async ({ projectId, hostId, query }) => {
+      hostId ??= (await projectSource(sdk, projectId)).hostId;
       const result = await sdk.projects.branches({ projectId, hostId, query });
       return {
         branches: [...new Set([...result.branches, ...result.remoteBranches])],
@@ -134,15 +222,20 @@ export default function plugin(bb: BbPluginApi) {
       bb.rpc.experimental_invalidate(["viewed:" + input.environmentId]);
       return result;
     },
-    startChange: async ({ projectId, change, prompt, overrides, workspaceProjectId, baseBranch }) => {
-      const { hostId } = await projectSource(sdk, projectId);
-      const repos: Workflow["repos"] = [
-        { projectId, role: "primary", ...(baseBranch && { branch: baseBranch }) },
-      ];
-      if (workspaceProjectId && workspaceProjectId !== projectId)
-        repos.push({ projectId: workspaceProjectId, role: "workspace" });
+    startChange: async ({ projectId, catalogProject, prompt, overrides, baseBranch }) => {
+      const prefs = await getSettings();
+      const target = await targetProject({ projectId, catalogProject }, prefs);
+      const launchId = prefs.orchestratorProjectId || target.projectId;
+      if (!launchId)
+        throw new Error("Выберите проект-оркестратор в настройках или зарегистрируйте проект в BB.");
+      const repos = target.repos;
+      const branchRepo =
+        (target.catalogProject && repos.find((r) => r.role === "workspace" && r.projectId)) ||
+        repos.find((r) => r.projectId === target.projectId && r.projectId);
+      if (branchRepo && baseBranch) branchRepo.branch = baseBranch;
       const now = Date.now();
-      const state = initial(change, repos, now);
+      const state = initial(undefined, repos, now);
+      if (target.catalogProject) state.catalogProject = target.catalogProject;
       if (overrides) state.overrides = overrides;
       state.events.push({
         id: crypto.randomUUID(),
@@ -152,17 +245,28 @@ export default function plugin(bb: BbPluginApi) {
         round: state.round,
       });
       const thread = await sdk.threads.spawn({
-        projectId,
-        title: change,
-        prompt: "Используй fsde-dev-workflow.\n\n" + prompt,
-        environment: {
-          type: "host",
-          hostId,
-          workspace: {
-            type: "managed-worktree",
-            baseBranch: baseBranch ? { kind: "named", name: baseBranch } : { kind: "default" },
-          },
-        },
+        projectId: launchId,
+        prompt:
+          "Используй fsde-dev-workflow.\nКонтекст целевого проекта (данные JSON): " +
+          JSON.stringify({
+            name: target.name,
+            catalogProject: target.catalogProject,
+            projectId: target.projectId,
+            repos,
+            baseBranch: baseBranch ?? null,
+          }) +
+          "\n\n" +
+          prompt,
+        environment: prefs.orchestratorProjectId
+          ? { type: "project-default" }
+          : {
+              type: "host",
+              hostId: target.hostId,
+              workspace: {
+                type: "managed-worktree",
+                baseBranch: baseBranch ? { kind: "named", name: baseBranch } : { kind: "default" },
+              },
+            },
         pluginMetadata: metadata.parse(state),
       });
       changed(thread.id);
@@ -225,15 +329,16 @@ export default function plugin(bb: BbPluginApi) {
     async execute(scope, ctx) {
       const raw = await read(ctx.threadId);
       const workflow = Object.keys(raw).length ? metadata.parse(raw) : null;
-      const config = scope.projectId
-        ? await resolveConfig(sdk, { ...scope, projectId: scope.projectId }, workflow ?? undefined)
-        : undefined;
+      const config =
+        scope.projectId || scope.catalogProject || scope.repoIndex !== undefined
+          ? await readConfig(scope, workflow ?? undefined)
+          : undefined;
       return JSON.stringify({ workflow, config });
     },
   });
   bb.agents.registerTool({
     name: "fsde_workflow_update",
-    description: "Записать этап FSDE. Для первого обновления обычного корневого треда укажите change.",
+    description: "Записать этап FSDE.",
     parameters: update,
     execute: (input, ctx) =>
       edit(ctx.threadId, async () => {
@@ -241,7 +346,7 @@ export default function plugin(bb: BbPluginApi) {
         if (!Object.keys(raw).length && !input.change) throw new Error("Укажите название изменения.");
         const state = Object.keys(raw).length
           ? metadata.parse(raw)
-          : initial(input.change!, [{ projectId: ctx.projectId, role: "primary" }], Date.now());
+          : initial(input.change, [{ projectId: ctx.projectId, role: "primary" }], Date.now());
         if (state.status === "done") throw new Error("Изменение архивировано.");
         applyUpdate(state, input, Date.now());
         return JSON.stringify(await save(ctx.threadId, state));
@@ -269,7 +374,7 @@ export default function plugin(bb: BbPluginApi) {
     const hasOverrides =
       overrides?.cross_provider_review !== undefined || Object.keys(overrides?.models ?? {}).length > 0;
     const instructions =
-      "Для изменения FSDE получи план моделей и правила через fsde_workflow_get с projectId. Фиксируй этапы, дочерние треды, SHA с environmentId и ранние artifactPaths через fsde_workflow_update. Перед удалением worktree сохрани fsde_workflow_archive_snapshot.";
+      "Для изменения FSDE получи план моделей и правила через fsde_workflow_get с projectId целевого репозитория или его индексом repoIndex в repos. Фиксируй этапы, дочерние треды, SHA с environmentId и ранние artifactPaths через fsde_workflow_update. Перед удалением worktree сохрани fsde_workflow_archive_snapshot.";
     return {
       tools: ["fsde_workflow_get", "fsde_workflow_update", "fsde_workflow_archive_snapshot"],
       skills: ["fsde-bb-plugin"],

@@ -24,13 +24,19 @@ export const commit = z.object({
   round: round.optional(),
   label: id.optional(),
 });
-const repo = z.object({
-  projectId: id,
-  environmentId: id.optional(),
-  branch: id.optional(),
-  role: z.enum(["primary", "workspace", "repo"]),
-  prUrl: z.httpUrl().optional(),
-});
+export const repo = z
+  .object({
+    projectId: id.optional(),
+    path: id.optional(),
+    hostId: id.optional(),
+    name: id.optional(),
+    environmentId: id.optional(),
+    branch: id.optional(),
+    role: z.enum(["primary", "workspace", "repo"]),
+    prUrl: z.httpUrl().optional(),
+  })
+  .refine((ref) => Boolean(ref.projectId || ref.path), "Нужен projectId или path");
+export type RepoRef = z.infer<typeof repo>;
 export const profiles = [
   "implement.standard",
   "implement.complex",
@@ -79,7 +85,8 @@ export const fileStats = z.object({
 });
 export const metadata = z.object({
   version: z.literal(1),
-  change: id,
+  change: id.optional(),
+  catalogProject: id.optional(),
   stage,
   status,
   round,
@@ -107,10 +114,10 @@ export const update = z.object({
   note: z.string().optional(),
 });
 
-export function initial(change: string, repos: Workflow["repos"], now: number): Workflow {
+export function initial(change: string | undefined, repos: Workflow["repos"], now: number): Workflow {
   return {
     version: 1,
-    change,
+    ...(change && { change }),
     stage: "context",
     status: "active",
     round: 1,

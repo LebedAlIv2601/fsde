@@ -200,3 +200,12 @@
     overflow-x: auto;
   }
 }
+.fs-model-profile {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin: .4rem 0;
+}
+.fs-model-profile strong { min-width: 10rem; }
+.fs-settings fieldset { display: grid; gap: .65rem; max-width: 52rem; }

@@ -1,14 +1,24 @@
 import {
   definePluginApp,
-  experimental_useSidebarThreads,
   experimental_useThread,
   useSettings,
   type PluginNavPanelProps,
 } from "@get-bb/plugin-sdk/app";
 import { Details } from "./details";
 import { NewChange } from "./new-change";
-import { columns, inProject, names, Notice, statusNames, usePanel, useQuery, waiting } from "./ui";
+import {
+  ChangeTitle,
+  columns,
+  inProject,
+  names,
+  Notice,
+  statusNames,
+  usePanel,
+  useQuery,
+  waiting,
+} from "./ui";
 import { stages } from "./workflow";
+import { Settings } from "./settings";
 import "./style.css";
 
 function route(subPath: string) {
@@ -20,21 +30,24 @@ function route(subPath: string) {
     segments = [];
   }
   const [view, id] = segments;
-  const project = view === "project" ? id : undefined;
+  const project = ["catalog", "project"].includes(view) ? id : undefined;
   const waiting = view === "waiting";
-  const scope = project ? "project/" + project : waiting ? "waiting" : "";
+  const scope = project ? view + "/" + encodeURIComponent(project) : waiting ? "waiting" : "";
   const card = segments.slice(project ? 2 : waiting ? 1 : 0);
   return {
     scope,
     project,
     waiting,
+    catalog: view === "catalog",
+    settings: view === "settings",
     newForm: view === "new",
     initialProject: view === "new" ? id : undefined,
     selected: card[0] === "change" ? card[1] : undefined,
   };
 }
 function Sidebar({ subPath }: PluginNavPanelProps) {
-  const { projects } = experimental_useSidebarThreads();
+  const discovery = useQuery("listProjects", {});
+  const projects = discovery.data ?? [];
   const open = usePanel();
   const query = useQuery("listChanges", {});
   const changes = query.data ?? [];
@@ -44,20 +57,20 @@ function Sidebar({ subPath }: PluginNavPanelProps) {
       {[
         { path: "", label: "Все проекты", count: changes.length },
         { path: "waiting", label: "Ждут меня", count: changes.filter(waiting).length },
-        ...projects
-          .filter((p) => !p.isPersonal)
-          .map((p) => ({
-            path: "project/" + p.id,
-            label: p.name,
-            count: changes.filter((c) => inProject(c, p.id)).length,
-          })),
+        ...projects.map((p) => ({
+          path: (p.catalogProject ? "catalog/" : "project/") + encodeURIComponent(p.id),
+          label: p.name,
+          count: changes.filter((c) =>
+            p.catalogProject ? c.workflow.catalogProject === p.catalogProject : inProject(c, p.id),
+          ).length,
+        })),
       ].map((item) => (
         <button key={item.path} aria-pressed={scope === item.path} onClick={() => open(item.path)}>
           {item.label}
           <small>{item.count}</small>
         </button>
       ))}
-      <Notice error={query.error} />
+      <Notice error={discovery.error || query.error} />
     </nav>
   );
 }
@@ -68,24 +81,40 @@ function LinkedChange({ threadId }: { threadId: string }) {
   if (state.error || status === "error") return <Notice error={state.error ?? "Не удалось открыть тред."} />;
   if (state.isLoading || status === "loading") return <Notice loading />;
   if (!thread || !state.data) return <p>Карточка изменения недоступна.</p>;
-  return <Details change={{ threadId, projectId: thread.projectId, workflow: state.data }} />;
+  return (
+    <Details change={{ threadId, projectId: thread.projectId, title: thread.title, workflow: state.data }} />
+  );
 }
 
 function Pult({ subPath }: PluginNavPanelProps) {
   const filter = route(subPath);
-  const { projects } = experimental_useSidebarThreads();
+  const discovery = useQuery("listProjects", {}, !filter.settings);
+  const projects = discovery.data ?? [];
   const open = usePanel();
-  const query = useQuery("listChanges", filter.project ? { projectId: filter.project } : {}, !filter.newForm);
+  const query = useQuery(
+    "listChanges",
+    filter.catalog ? { catalogProject: filter.project } : filter.project ? { projectId: filter.project } : {},
+    !filter.newForm && !filter.settings,
+  );
   const changes = (query.data ?? []).filter((c) => !filter.waiting || waiting(c));
   const selected = changes.find((c) => c.threadId === filter.selected);
+  if (filter.settings)
+    return (
+      <main className="fs fs-main">
+        <button onClick={() => open("")}>← К доске</button>
+        <h1>Настройки Пульта</h1>
+        <Settings />
+      </main>
+    );
   return (
     <main className="fs fs-main">
+      <Notice error={discovery.error} loading={discovery.isLoading} />
       {filter.newForm ? (
         <>
           <button onClick={() => open("")}>← К доске</button>
           <NewChange
             key={filter.initialProject ?? ""}
-            projects={projects.filter((p) => !p.isPersonal)}
+            projects={projects}
             initialProject={filter.initialProject}
           />
         </>
@@ -99,12 +128,17 @@ function Pult({ subPath }: PluginNavPanelProps) {
                   : (projects.find((p) => p.id === filter.project)?.name ?? "Изменения")}
               </h1>
             </div>
-            <button
-              className="fs-primary"
-              onClick={() => open(filter.project ? "new/" + filter.project : "new")}
-            >
-              + Новое
-            </button>
+            <div>
+              <button aria-label="Настройки Пульта" onClick={() => open("settings")}>
+                ⚙
+              </button>
+              <button
+                className="fs-primary"
+                onClick={() => open(filter.project ? "new/" + encodeURIComponent(filter.project) : "new")}
+              >
+                + Новое
+              </button>
+            </div>
           </header>
           <Notice error={query.error} loading={query.isLoading} />
           <div className="fs-board">
@@ -123,8 +157,20 @@ function Pult({ subPath }: PluginNavPanelProps) {
                       aria-pressed={selected === c}
                       onClick={() => open([filter.scope, "change", c.threadId].filter(Boolean).join("/"))}
                     >
-                      <small>{projects.find((p) => p.id === c.projectId)?.name ?? c.projectId}</small>
-                      <b>{c.workflow.change}</b>
+                      <small>
+                        {projects.find((p) =>
+                          c.workflow.catalogProject
+                            ? p.catalogProject === c.workflow.catalogProject
+                            : p.id ===
+                              (c.workflow.repos.find((r) => r.role === "primary")?.projectId ?? c.projectId),
+                        )?.name ??
+                          c.workflow.catalogProject ??
+                          c.workflow.repos.find((r) => r.role === "primary")?.name ??
+                          c.projectId}
+                      </small>
+                      <b>
+                        <ChangeTitle threadId={c.threadId} title={c.title} change={c.workflow.change} />
+                      </b>
                       <span>
                         {names[c.workflow.stage]} · ↻{c.workflow.round}
                       </span>
@@ -188,7 +234,8 @@ function ThreadContext({ threadId }: { threadId: string }) {
   if (!state) return null;
   return (
     <button className="fs-context" onClick={() => open("change/" + threadId)}>
-      {state.change} · {names[state.stage]} · {statusNames[state.status]} ↗
+      <ChangeTitle threadId={threadId} change={state.change} /> · {names[state.stage]} ·{" "}
+      {statusNames[state.status]} ↗
     </button>
   );
 }
@@ -213,16 +260,5 @@ export default definePluginApp((app) => {
     title: "Изменение FSDE",
     banner: { useVisible: useContextVisible, summary: ThreadContext },
   });
-  // BB renders the three declared boolean settings directly above this section.
-  app.slots.settingsSection({
-    id: "config",
-    title: "Конфигурация процесса",
-    component: () => (
-      <p>
-        Пользовательский YAML — <code>~/.config/fsde/dev-workflow.yaml</code>. Workspace и проект —{" "}
-        <code>.fsde/dev-workflow.yaml</code> в корне каждого. Значения и их источники доступны в карточке
-        изменения.
-      </p>
-    ),
-  });
+  app.slots.settingsSection({ id: "config", title: "Настройки Пульта", component: Settings });
 });

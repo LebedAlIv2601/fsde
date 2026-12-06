@@ -1,6 +1,12 @@
 import { useState } from "react";
-import { useRpc, type PluginSidebarProject } from "@get-bb/plugin-sdk/app";
-import { rpcContract } from "./contract";
+import {
+  useRpc,
+  useSettings,
+  experimental_ProviderModelPicker as ProviderModelPicker,
+  experimental_useProviders,
+  type ExperimentalProviderModelPickerValue,
+} from "@get-bb/plugin-sdk/app";
+import { rpcContract, type ProjectChoice } from "./contract";
 import { profiles, type Workflow } from "./workflow";
 import { Inspector, Notice, useAction, usePanel, useQuery } from "./ui";
 
@@ -8,17 +14,17 @@ export function NewChange({
   projects,
   initialProject,
 }: {
-  projects: readonly PluginSidebarProject[];
+  projects: readonly ProjectChoice[];
   initialProject?: string;
 }) {
   const [selection, setProject] = useState(initialProject);
-  const projectId = projects.find((project) => project.id === selection)?.id ?? projects[0]?.id ?? "";
+  const target = projects.find((p) => p.id === selection) ?? projects[0];
   return (
     <section>
       <h2>Новое изменение</h2>
       <label>
         Проект
-        <select value={projectId} onChange={(e) => setProject(e.target.value)}>
+        <select value={target?.id ?? ""} onChange={(e) => setProject(e.target.value)}>
           <option value="" disabled>
             Выберите проект
           </option>
@@ -29,32 +35,33 @@ export function NewChange({
           ))}
         </select>
       </label>
-      {projectId && <ChangeForm key={projectId} projectId={projectId} projects={projects} />}
+      {target && <ChangeForm key={target.id} target={target} />}
     </section>
   );
 }
-function ChangeForm({
-  projectId,
-  projects,
-}: {
-  projectId: string;
-  projects: readonly PluginSidebarProject[];
-}) {
+function ChangeForm({ target }: { target: ProjectChoice }) {
+  const { projectId, catalogProject, hostId } = target;
+  const settings = useSettings();
+  const canLaunch = !!projectId || !!settings.values?.orchestratorProjectId;
+  const providers = experimental_useProviders();
+  const providerId = providers.providers.find((p) => p.available)?.id ?? "";
   const rpc = useRpc<typeof rpcContract>();
   const open = usePanel();
   const action = useAction();
-  const [workspace, setWorkspace] = useState("");
   const [baseBranch, setBranch] = useState("");
   const [search, setSearch] = useState("");
-  const [change, setChange] = useState("");
   const [prompt, setPrompt] = useState("");
   const [review, setReview] = useState("");
-  const [modelText, setModels] = useState<Partial<Record<(typeof profiles)[number], string>>>({});
-  const branches = useQuery("listProjectBranches", { projectId, ...(search && { query: search }) });
-  const config = useQuery("resolveConfig", {
-    projectId,
-    ...(workspace && { workspaceProjectId: workspace }),
-  });
+  const [selections, setModels] = useState<
+    Partial<Record<(typeof profiles)[number], ExperimentalProviderModelPickerValue>>
+  >({});
+  const branches = useQuery(
+    "listProjectBranches",
+    { projectId: projectId ?? "", ...(hostId && { hostId }), ...(search && { query: search }) },
+    !!projectId,
+  );
+  const scope = catalogProject ? { catalogProject } : { projectId };
+  const config = useQuery("resolveConfig", scope);
   return (
     <form
       onSubmit={(e) => {
@@ -63,60 +70,45 @@ function ChangeForm({
           const overrides: NonNullable<Workflow["overrides"]> = {};
           if (review) overrides.cross_provider_review = review === "yes";
           for (const key of profiles) {
-            const text = modelText[key]?.trim();
-            if (text)
-              (overrides.models ??= {})[key] = text
-                .split("\n")
-                .map((v) => v.trim())
-                .filter(Boolean);
+            const choice = selections[key];
+            if (choice?.model)
+              (overrides.models ??= {})[key] = [
+                choice.reasoningLevel ? choice.model + "/" + choice.reasoningLevel : choice.model,
+              ];
           }
+          const branch = baseBranch || branches.data?.defaultBranch;
           const result = await rpc.call("startChange", {
-            projectId,
-            change,
+            ...scope,
             prompt,
-            ...(baseBranch && { baseBranch }),
-            ...(workspace && { workspaceProjectId: workspace }),
+            ...(branch && { baseBranch: branch }),
             ...(Object.keys(overrides).length && { overrides }),
           });
           open("change/" + result.threadId);
         });
       }}
     >
-      <label>
-        Workspace
-        <select value={workspace} onChange={(e) => setWorkspace(e.target.value)}>
-          <option value="">Один проект</option>
-          {projects
-            .filter((p) => p.id !== projectId)
-            .map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-        </select>
-      </label>
-      {(branches.data?.truncated || search) && (
-        <label>
-          Поиск ветки
-          <input value={search} onChange={(e) => setSearch(e.target.value)} />
-        </label>
+      {projectId && (
+        <>
+          {(branches.data?.truncated || search) && (
+            <label>
+              Поиск ветки
+              <input value={search} onChange={(e) => setSearch(e.target.value)} />
+            </label>
+          )}
+          <label>
+            Базовая ветка
+            <select value={baseBranch} onChange={(e) => setBranch(e.target.value)}>
+              <option value="">{branches.data?.defaultBranch ?? "Ветка по умолчанию"}</option>
+              {[...new Set([...(baseBranch ? [baseBranch] : []), ...(branches.data?.branches ?? [])])]
+                .filter((branch) => branch !== branches.data?.defaultBranch)
+                .map((b) => (
+                  <option key={b}>{b}</option>
+                ))}
+            </select>
+          </label>
+          <Notice error={branches.error} loading={branches.isLoading} />
+        </>
       )}
-      <label>
-        Базовая ветка
-        <select value={baseBranch} onChange={(e) => setBranch(e.target.value)}>
-          <option value="">{branches.data?.defaultBranch ?? "Ветка по умолчанию"}</option>
-          {[...new Set([...(baseBranch ? [baseBranch] : []), ...(branches.data?.branches ?? [])])]
-            .filter((branch) => branch !== branches.data?.defaultBranch)
-            .map((b) => (
-              <option key={b}>{b}</option>
-            ))}
-        </select>
-      </label>
-      <Notice error={branches.error} loading={branches.isLoading} />
-      <label>
-        Название изменения
-        <input required value={change} onChange={(e) => setChange(e.target.value)} />
-      </label>
       <label>
         Задача оркестратору
         <textarea required rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
@@ -136,22 +128,39 @@ function ChangeForm({
             <option value="no">Нет</option>
           </select>
         </label>
-        <p>Пары модель/reasoning в порядке приоритета, по одной на строку. Пустое поле наследует профиль.</p>
         {profiles.map((key) => (
-          <label key={key}>
-            {key}
-            <textarea
-              value={modelText[key] ?? ""}
-              rows={2}
-              onChange={(e) => setModels({ ...modelText, [key]: e.target.value })}
+          <div key={key} className="fs-model-profile">
+            <strong>{key}</strong>
+            <ProviderModelPicker
+              value={selections[key] ?? { providerId, model: "", reasoningLevel: "" }}
+              routing={hostId ? { kind: "host", hostId } : undefined}
+              onChange={(choice) => setModels((previous) => ({ ...previous, [key]: choice }))}
             />
-          </label>
+            <button
+              type="button"
+              disabled={!selections[key]}
+              onClick={() =>
+                setModels((previous) => {
+                  const next = { ...previous };
+                  delete next[key];
+                  return next;
+                })
+              }
+            >
+              Наследовать
+            </button>
+          </div>
         ))}
       </details>
       <Notice error={action.error} />
+      {!canLaunch && !settings.isLoading && (
+        <p>Выберите проект-оркестратор в настройках или зарегистрируйте проект в BB.</p>
+      )}
       <button
         className="fs-primary"
-        disabled={action.busy || !branches.data || !config.data || !change.trim() || !prompt.trim()}
+        disabled={
+          action.busy || !canLaunch || (!!projectId && !branches.data) || !config.data || !prompt.trim()
+        }
       >
         Создать изменение
       </button>
