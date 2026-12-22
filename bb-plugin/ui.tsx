@@ -10,7 +10,6 @@ export const names: Record<Stage, string> = {
   requirements: "Требования",
   architecture: "Архитектура",
   implementation: "Реализация",
-  checks: "Проверки",
   review: "Ревью",
   acceptance: "Приёмка",
   archive: "Архив",
@@ -43,7 +42,6 @@ export function waiting({ workflow }: Change) {
 export const columns: { name: string; stages: Stage[] }[] = [
   { name: "Подготовка", stages: ["context", "intent", "requirements", "architecture"] },
   { name: "Реализация", stages: ["implementation", "spike"] },
-  { name: "Проверки", stages: ["checks"] },
   { name: "Ревью", stages: ["review"] },
   { name: "Приёмка", stages: ["acceptance"] },
   { name: "Завершено", stages: ["archive"] },

@@ -22,7 +22,7 @@ describe("Схема pluginMetadata", () => {
     const state = {
       ...valid(),
       overrides: { cross_provider_review: true, models: { "implement.standard": ["m1"] } },
-      acceptance: { outcome: "partial", targetStage: "checks", note: "n", decidedAt: 3 },
+      acceptance: { outcome: "partial", targetStage: "implementation", note: "n", decidedAt: 3 },
       archivedFilesSnapshot: [
         { stage: "implementation", files: [{ path: "a.ts", status: "added", additions: 1 }] },
       ],

@@ -142,12 +142,12 @@ describe("RPC stageFiles: агрегация файлов этапа", () => {
     world.seed(
       "root",
       workflow("c", {
-        archivedFilesSnapshot: [{ stage: "checks", files: [{ path: "t.test.ts", status: "added" }] }],
+        archivedFilesSnapshot: [{ stage: "review", files: [{ path: "t.test.ts", status: "added" }] }],
       }),
     );
 
     // When
-    const files = await world.rpc("stageFiles", { threadId: "root", stage: "checks" });
+    const files = await world.rpc("stageFiles", { threadId: "root", stage: "review" });
 
     // Then
     expect(files).toEqual([{ path: "t.test.ts", status: "added", origin: "snapshot" }]);
@@ -299,7 +299,7 @@ describe("Архивный снимок: регрессии ревью", () => {
         { sha: "cccc3333", environmentId: "env-2" },
       ],
     });
-    state.stages.checks = {
+    state.stages.review = {
       status: "done",
       commits: [
         { sha: "dddd4444", environmentId: "env-1" },
@@ -337,10 +337,10 @@ describe("Архивный снимок: регрессии ревью", () => {
       ["env-2", "src/a.ts"],
     ]);
     // A single-environment stage keeps the compact form without environmentId.
-    expect(snapshot.find((row) => row.stage === "checks")!.files).toEqual([
+    expect(snapshot.find((row) => row.stage === "review")!.files).toEqual([
       expect.objectContaining({ path: "t.test.ts" }),
     ]);
-    expect(snapshot.find((row) => row.stage === "checks")!.files[0]).not.toHaveProperty("environmentId");
+    expect(snapshot.find((row) => row.stage === "review")!.files[0]).not.toHaveProperty("environmentId");
   });
 
   test("Усечённый список файлов коммита помечается truncated в stageFiles и снимке", async () => {

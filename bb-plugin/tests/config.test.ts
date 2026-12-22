@@ -10,7 +10,6 @@ function writeAllLayers(world: World) {
     USER,
     `models:
   implement: { standard: [user-impl], complex: [user-impl-complex] }
-  checks: { standard: [user-checks] }
   review: { standard: [user-review] }
   spike: { standard: [user-spike] }
   cross_provider_review: false
@@ -21,7 +20,6 @@ rules: [user-rule]
     WORKSPACE,
     `models:
   implement: { standard: [ws-impl] }
-  checks: { standard: [ws-checks] }
   review: { standard: [ws-review] }
   cross_provider_review: true
 rules: [ws-rule]
@@ -31,13 +29,36 @@ rules: [ws-rule]
     PROJECT,
     `models:
   implement: { standard: [project-impl, project-impl-2] }
-  checks: { standard: [project-checks] }
 rules: [project-rule]
 `,
   );
 }
 
 describe("Каскад YAML: default < user < workspace < project < override", () => {
+  test("Устаревший блок моделей в пользовательском YAML игнорируется", async () => {
+    // Given
+    const world = await createWorld();
+    world.files.set(
+      USER,
+      `models:
+  checks: { standard: [legacy-standard], complex: [legacy-complex] }
+  implement: { standard: [user-impl] }
+rules: [user-rule]
+`,
+    );
+
+    // When
+    const config = await world.rpc("resolveConfig", { projectId: "p1" });
+
+    // Then
+    expect(config.models).toEqual({ "implement.standard": ["user-impl"] });
+    expect(config.layers.find((l: { source: string }) => l.source === "user")).toMatchObject({
+      present: true,
+      models: { "implement.standard": ["user-impl"] },
+    });
+    expect(config.rules).toEqual(["user-rule"]);
+  });
+
   test("Ближайший слой побеждает точечно по ключам профилей, источники указаны для инспектора", async () => {
     // Given
     const world = await createWorld();
@@ -49,7 +70,7 @@ describe("Каскад YAML: default < user < workspace < project < override", (
           { projectId: "p1", role: "primary" },
           { projectId: "ws", role: "workspace" },
         ],
-        overrides: { cross_provider_review: false, models: { "checks.standard": ["override-checks"] } },
+        overrides: { cross_provider_review: false, models: { "spike.standard": ["override-spike"] } },
       }),
     );
 
@@ -60,17 +81,14 @@ describe("Каскад YAML: default < user < workspace < project < override", (
     expect(config.models).toEqual({
       "implement.standard": ["project-impl", "project-impl-2"],
       "implement.complex": ["user-impl-complex"],
-      "checks.standard": ["override-checks"],
+      "spike.standard": ["override-spike"],
       "review.standard": ["ws-review"],
-      "spike.standard": ["user-spike"],
     });
     expect(config.sources).toMatchObject({
       "implement.standard": "project",
       "implement.complex": "user",
-      "checks.standard": "override",
-      "checks.complex": "default",
       "review.standard": "workspace",
-      "spike.standard": "user",
+      "spike.standard": "override",
       "spike.complex": "default",
       cross_provider_review: "override",
     });
@@ -188,14 +206,14 @@ describe("Каскад YAML: default < user < workspace < project < override", (
   test("Только часть слоёв на диске: присутствующий слой применяется, отсутствующие пропускаются", async () => {
     // Given
     const world = await createWorld();
-    world.files.set(PROJECT, "models:\n  checks: { complex: [p-checks-c] }\n");
+    world.files.set(PROJECT, "models:\n  spike: { complex: [p-spike-c] }\n");
 
     // When
     const config = await world.rpc("resolveConfig", { projectId: "p1" });
 
     // Then
-    expect(config.models).toEqual({ "checks.complex": ["p-checks-c"] });
-    expect(config.sources["checks.complex"]).toBe("project");
+    expect(config.models).toEqual({ "spike.complex": ["p-spike-c"] });
+    expect(config.sources["spike.complex"]).toBe("project");
   });
 
   test("Пустой YAML-файл считается присутствующим слоем без значений", async () => {
@@ -248,22 +266,22 @@ describe("Каскад YAML: пустые значения", () => {
     expect(config.sources.rules).toBe("user");
   });
 
-  test("Пустые роли и варианты (implement:, standard:) не затирают нижний слой", async () => {
+  test("Пустые роли и варианты (implement:, complex:) не затирают нижний слой", async () => {
     // Given
     const world = await createWorld();
     world.files.set(
       USER,
-      "models:\n  implement: { standard: [user-impl] }\n  checks: { complex: [user-cc] }\n",
+      "models:\n  implement: { standard: [user-impl] }\n  spike: { complex: [user-spike-complex] }\n",
     );
-    world.files.set(PROJECT, "models:\n  implement:\n  checks:\n    complex:\n");
+    world.files.set(PROJECT, "models:\n  implement:\n  spike:\n    complex:\n");
 
     // When
     const config = await world.rpc("resolveConfig", { projectId: "p1" });
 
     // Then
-    expect(config.models).toEqual({ "implement.standard": ["user-impl"], "checks.complex": ["user-cc"] });
+    expect(config.models).toEqual({ "implement.standard": ["user-impl"], "spike.complex": ["user-spike-complex"] });
     expect(config.sources["implement.standard"]).toBe("user");
-    expect(config.sources["checks.complex"]).toBe("user");
+    expect(config.sources["spike.complex"]).toBe("user");
   });
 
   test("Пустые и пробельные строки в списках моделей и rules отбрасываются, значения обрезаются", async () => {
