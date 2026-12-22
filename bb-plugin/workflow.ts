@@ -8,7 +8,6 @@ export const stages = [
   "requirements",
   "architecture",
   "implementation",
-  "checks",
   "review",
   "acceptance",
   "archive",
@@ -40,8 +39,6 @@ export type RepoRef = z.infer<typeof repo>;
 export const profiles = [
   "implement.standard",
   "implement.complex",
-  "checks.standard",
-  "checks.complex",
   "review.standard",
   "spike.standard",
   "spike.complex",

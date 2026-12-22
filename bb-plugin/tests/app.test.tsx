@@ -47,7 +47,7 @@ const changes: Change[] = [
     repos: [{ projectId: "p2", role: "primary" }],
   }),
   change("multi", "ws", {
-    stage: "checks",
+    stage: "implementation",
     repos: [
       { projectId: "ws", role: "workspace" },
       { projectId: "p1", role: "primary" },
@@ -133,9 +133,17 @@ describe("Пульт: фильтр канбана по проектам", () => 
     ).toContainEqual({
       projectId: "p2",
     });
-    const column = (name: string) => within(slot.getByRole("heading", { name }).closest("section")!);
+    const board = within(slot.getByRole("heading", { name: "Подготовка" }).closest(".fs-board")!);
+    const column = (name: string) => within(board.getByRole("heading", { name }).closest("section")!);
+    expect(board.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
+      "Подготовка",
+      "Реализация",
+      "Ревью",
+      "Приёмка",
+      "Завершено",
+    ]);
     expect(column("Ревью").getByText("only-p2")).toBeTruthy();
-    expect(column("Проверки").getByText("multi")).toBeTruthy();
+    expect(column("Реализация").getByText("multi")).toBeTruthy();
     expect(slot.queryByText("only-p1")).toBeNull();
     expect(slot.getByRole("heading", { level: 1 }).textContent).toBe("Beta");
   });
@@ -339,7 +347,7 @@ describe("In-thread слоты на обычных тредах", () => {
 
   test("Для корневого треда изменения показываются полоса этапов и строка статуса с переходом в Пульт", async () => {
     // Given
-    const state = workflow("feature-z", { stage: "checks", round: 2 });
+    const state = workflow("feature-z", { stage: "implementation", round: 2 });
     const options = { rpc: { threadWorkflow: () => state }, settings: allSurfaces };
 
     // When
@@ -347,9 +355,9 @@ describe("In-thread слоты на обычных тредах", () => {
     const summarySlot = renderSlot({ component: Summary }, { threadId: "root" }, options);
 
     // Then
-    expect((await headerSlot.findByText("Проверки")).getAttribute("aria-current")).toBe("step");
+    expect((await headerSlot.findByText("Реализация")).getAttribute("aria-current")).toBe("step");
     expect(headerSlot.getByText("↻2")).toBeTruthy();
-    fireEvent.click(await summarySlot.findByRole("button", { name: /feature-z · Проверки/ }));
+    fireEvent.click(await summarySlot.findByRole("button", { name: /feature-z · Реализация/ }));
     expect(summarySlot.inspection.navigateCalls).toContainEqual({
       method: "toPluginPanel",
       path: "pult",
@@ -366,8 +374,6 @@ const config = {
   sources: {
     "implement.standard": "project",
     "implement.complex": "default",
-    "checks.standard": "default",
-    "checks.complex": "default",
     "review.standard": "user",
     "spike.standard": "default",
     "spike.complex": "default",
@@ -468,7 +474,7 @@ describe("Карточка изменения: вкладки", () => {
     // When
     fireEvent.change(slot.getByRole("combobox", { name: /^Решение/ }), { target: { value: "rework" } });
     fireEvent.change(slot.getByRole("combobox", { name: /^Продолжить с этапа/ }), {
-      target: { value: "checks" },
+      target: { value: "review" },
     });
     fireEvent.click(slot.getByRole("button", { name: "Передать решение" }));
 
@@ -477,7 +483,7 @@ describe("Карточка изменения: вкладки", () => {
       expect(slot.inspection.rpcCalls).toContainEqual(
         expect.objectContaining({
           method: "submitAcceptance",
-          input: { threadId: "card", outcome: "rework", targetStage: "checks" },
+          input: { threadId: "card", outcome: "rework", targetStage: "review" },
         }),
       ),
     );
@@ -726,9 +732,9 @@ describe("Форма «+ Новое»", () => {
       expect(picker(slot, "implement.standard").getByText("model-a/high · project")).toBeTruthy(),
     );
     expect(picker(slot, "review.standard").getByText("model-r · user")).toBeTruthy();
-    expect(picker(slot, "checks.standard").getByText("Модель среды")).toBeTruthy();
+    expect(picker(slot, "spike.standard").getByText("Модель среды")).toBeTruthy();
     expect(slot.queryAllByTestId("bb-provider-model-picker")).toEqual([]);
-    expect(slot.getAllByRole("button", { name: "Переопределить" })).toHaveLength(7);
+    expect(slot.getAllByRole("button", { name: "Переопределить" })).toHaveLength(5);
   });
 
   test("«Переопределить» открывает ProviderModelPicker на хосте проекта, «×» возвращает наследование", async () => {
@@ -1198,7 +1204,7 @@ describe("Регрессии ревью: навигация, фильтр орк
     fireEvent.change(await slot.findByRole("textbox", { name: /Задача оркестратору/ }), {
       target: { value: "p" },
     });
-    const profile = within(slot.getByRole("group", { name: "checks.complex" }));
+    const profile = within(slot.getByRole("group", { name: "spike.complex" }));
     fireEvent.click(profile.getByRole("button", { name: "Переопределить" }));
     expect((profile.getByRole("textbox", { name: "Reasoning level" }) as HTMLInputElement).value).toBe("");
 
@@ -1215,7 +1221,7 @@ describe("Регрессии ревью: навигация, фильтр орк
         projectId: "p1",
         prompt: "p",
         baseBranch: "main",
-        overrides: { models: { "checks.complex": ["model-y"] } },
+        overrides: { models: { "spike.complex": ["model-y"] } },
       }),
     );
   });

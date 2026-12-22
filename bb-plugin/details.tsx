@@ -195,7 +195,7 @@ function Models({ change, config }: { change: Change; config: Config }) {
         {stages
           .filter(
             (s) =>
-              ["implementation", "checks", "review", "spike"].includes(s) ||
+              ["implementation", "review", "spike"].includes(s) ||
               change.workflow.stages[s]?.childThreadId,
           )
           .map((s) => {

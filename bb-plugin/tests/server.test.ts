@@ -163,13 +163,13 @@ describe("fsde_workflow_get", () => {
   test("Возвращает текущее состояние изменения", async () => {
     // Given
     const world = await createWorld();
-    world.seed("root", workflow("c", { stage: "checks" }));
+    world.seed("root", workflow("c", { stage: "implementation" }));
 
     // When
     const result = await world.tool("fsde_workflow_get", {});
 
     // Then
-    expect(result.workflow).toMatchObject({ change: "c", stage: "checks" });
+    expect(result.workflow).toMatchObject({ change: "c", stage: "implementation" });
     expect(result.config).toBeUndefined();
   });
 });
@@ -185,7 +185,7 @@ describe("fsde_workflow_archive_snapshot", () => {
       artifactPaths: [],
       updatedAt: 1,
     };
-    state.stages.checks = {
+    state.stages.review = {
       status: "done",
       commits: [{ sha: SHA_B, environmentId: "env-1" }],
       artifactPaths: [],
@@ -213,7 +213,7 @@ describe("fsde_workflow_archive_snapshot", () => {
           files: [{ path: "src/a.ts", status: "added", additions: 10, deletions: 0 }],
         },
         {
-          stage: "checks",
+          stage: "review",
           files: [{ path: "tests/a.test.ts", status: "modified", additions: 3, deletions: 1 }],
         },
       ]),
@@ -457,11 +457,11 @@ describe("RPC submitAcceptance", () => {
     world.seed("root", onAcceptance());
 
     // When
-    await world.rpc("submitAcceptance", { threadId: "root", outcome: "rework", targetStage: "checks" });
+    await world.rpc("submitAcceptance", { threadId: "root", outcome: "rework", targetStage: "review" });
 
     // Then
-    expect(world.stored("root")).toMatchObject({ stage: "checks", status: "rework", round: 2 });
-    expect(world.stored("root")!.stages.checks!.status).toBe("rework");
+    expect(world.stored("root")).toMatchObject({ stage: "review", status: "rework", round: 2 });
+    expect(world.stored("root")!.stages.review!.status).toBe("rework");
   });
 
   test("Вне этапа приёмки решение отклоняется", async () => {
@@ -542,7 +542,7 @@ describe("RPC submitAcceptance: форма решения", () => {
     world.seed("root", onAcceptance());
 
     // When
-    await world.rpc("submitAcceptance", { threadId: "root", outcome: "full", targetStage: "checks" });
+    await world.rpc("submitAcceptance", { threadId: "root", outcome: "full", targetStage: "implementation" });
 
     // Then
     expect(world.stored("root")!.stage).toBe("archive");
@@ -557,7 +557,7 @@ describe("RPC submitAcceptance: форма решения", () => {
       stage: "acceptance",
       status: "waiting_user",
       round: 2,
-      acceptance: { outcome: "rework", targetStage: "checks", note: "старое", decidedAt: 5 },
+      acceptance: { outcome: "rework", targetStage: "implementation", note: "старое", decidedAt: 5 },
     });
     world.seed("root", previous);
     world.failSend(new Error("thread busy"));

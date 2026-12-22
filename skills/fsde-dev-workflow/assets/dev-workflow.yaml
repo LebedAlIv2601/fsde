@@ -10,11 +10,6 @@
 #       - <fast-coding-model>/medium
 #     complex:
 #       - <strong-coding-model>/high
-#   checks:
-#     standard:
-#       - <fast-coding-model>/medium
-#     complex:
-#       - <strong-coding-model>/high
 #   review:
 #     standard:
 #       - <strong-review-model>/high

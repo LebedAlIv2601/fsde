@@ -13,7 +13,6 @@ const document = z.object({
   models: z
     .object({
       implement: variants.nullish(),
-      checks: variants.nullish(),
       review: variants.pick({ standard: true }).nullish(),
       spike: variants.nullish(),
       cross_provider_review: z.boolean().nullish(),
@@ -53,7 +52,7 @@ async function readLayer(
   const parsed = document.parse(parse(content.content) ?? {});
   for (const key of profiles) {
     const [role, size] = key.split(".") as [
-      "implement" | "checks" | "review" | "spike",
+      "implement" | "review" | "spike",
       "standard" | "complex",
     ];
     const values = role === "review" ? parsed.models?.review?.standard : parsed.models?.[role]?.[size];
