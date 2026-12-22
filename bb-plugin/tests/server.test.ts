@@ -457,11 +457,11 @@ describe("RPC submitAcceptance", () => {
     world.seed("root", onAcceptance());
 
     // When
-    await world.rpc("submitAcceptance", { threadId: "root", outcome: "rework", targetStage: "implementation" });
+    await world.rpc("submitAcceptance", { threadId: "root", outcome: "rework", targetStage: "review" });
 
     // Then
-    expect(world.stored("root")).toMatchObject({ stage: "implementation", status: "rework", round: 2 });
-    expect(world.stored("root")!.stages.implementation!.status).toBe("rework");
+    expect(world.stored("root")).toMatchObject({ stage: "review", status: "rework", round: 2 });
+    expect(world.stored("root")!.stages.review!.status).toBe("rework");
   });
 
   test("Вне этапа приёмки решение отклоняется", async () => {
